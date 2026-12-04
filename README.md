@@ -23,7 +23,8 @@ AIFullStackProject/
 │   ├── raw_tickets.csv         # Day 2: 35 deliberately noisy source tickets
 │   └── processed_tickets.csv   # Day 2: 32 cleaned, feature-engineered tickets
 ├── docs/
-│   └── implementation.md       # Architecture, pipeline, API, and verification
+│   ├── implementation.md       # Architecture, pipeline, API, and verification
+│   └── submission-report.md    # Day 1-2 assessment write-up
 ├── models/
 │   └── __init__.py             # Future ML model extension point
 ├── requirements/
@@ -174,6 +175,8 @@ Live-server results are recorded in the
 - [`docs/implementation.md`](docs/implementation.md) - architecture, runtime
   behavior, pipeline details, API contracts, design decisions, and
   verification evidence.
+- [`docs/submission-report.md`](docs/submission-report.md) - plain-language
+  Day 1 and Day 2 assessment write-up.
 
 ## Day 3 readiness
 

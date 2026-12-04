@@ -1,0 +1,31 @@
+ticket_id,customer_name,product,issue_text,priority,category,status,created_at
+TKT-1001,Ananya Rao,Client Portal,"Unable to log in after resetting the password; the portal reports ""Invalid credentials"" for the new password.",high,authentication,open,2026-12-01T09:15:00
+TKT-1002,Marcus Feld,Billing Dashboard,"Invoice export to PDF fails with a 500 error when more than 200 line items are selected.",critical,billing,in_progress,2026-12-01T10:40:00
+TKT-1003,Priya Nair,Inventory Management,"Stock levels on the warehouse summary page are 20 minutes behind the SKU detail view.",medium,data,pending,2026-12-01T11:05:00
+TKT-1004,Daniel Okafor,HRMS,"Leave balance totals show zero for employees hired in the current quarter.",high,data,open,2026-12-01T12:20:00
+TKT-1005,Sofia Alvarez,CRM,"Contact sync with Salesforce stopped creating new leads after yesterday's deployment.",critical,integration,in_progress,2026-12-01T13:35:00
+TKT-1006,Liam Chen,Mobile App,"Push notifications for assigned tickets arrive up to 30 minutes late on Android 15.",medium,notifications,open,2026-12-01T14:50:00
+TKT-1007,Hannah Weiss,API Gateway,"Requests to /v2/orders return 429 during off-peak hours even though quota remains available.",high,performance,in_progress,2026-12-01T16:05:00
+TKT-1008,Rohan Mehta,Cloud Deployment Console,"Production deployment fails at the image build step with 'No space left on device'.",critical,deployment,open,2026-12-02T08:10:00
+TKT-1009,Elena Petrova,Client Portal,"Dashboard widgets overlap on 1366x768 screens after the December UI update.",low,ui,pending,2026-12-02T09:25:00
+TKT-1010,James Whitfield,Billing Dashboard,"The monthly revenue total is higher than the sum of all individual invoice amounts.",high,billing,open,2026-12-02T10:40:00
+TKT-1011,Aisha Khan,CRM,"Account managers cannot reopen closed opportunities because the button is disabled for everyone.",medium,permissions,open,2026-12-02T11:55:00
+TKT-1012,Noah Berg,API Gateway,"Webhook retries for payment events stop after three attempts with no dead-letter notice.",high,integration,in_progress,2026-12-02T13:10:00
+TKT-1013,Grace Mwangi,HRMS,"The password reset email contains an expired link when requested from the employee portal.",high,authentication,resolved,2026-12-02T14:25:00
+TKT-1014,Tomás Silva,Inventory Management,"Bulk CSV import accepts duplicate SKUs and creates duplicate stock rows.",medium,data,pending,2026-12-02T15:40:00
+TKT-1015,Olivia Grant,Cloud Deployment Console,"The staging environment returns 502 responses after a rollback to the previous release.",high,deployment,in_progress,2026-12-02T16:55:00
+TKT-1016,Kenji Sato,Mobile App,"The app crashes on launch on iOS 18 for users with more than 50 saved tickets.",critical,ui,open,2026-12-03T07:30:00
+TKT-1017,Fiona O'Reilly,Billing Dashboard,"Refund approval emails are not sent to finance when a credit note is created.",medium,notifications,open,2026-12-03T08:45:00
+TKT-1018,Victor Nguyen,Client Portal,"SSO login loops back to the sign-in page when using Microsoft Entra ID.",critical,authentication,in_progress,2026-12-03T10:00:00
+TKT-1019,Meera Iyer,API Gateway,"API keys created by service accounts cannot access the reporting endpoints.",medium,permissions,pending,2026-12-03T11:15:00
+TKT-1020,Lucas Martin,HRMS,"Payroll report exports include terminated employees from the previous year.",high,data,open,2026-12-03T12:30:00
+TKT-1021,Chloe Dubois,CRM,"Customer search returns no results for names that contain accented characters.",medium,data,resolved,2026-12-03T13:45:00
+TKT-1022,Samuel Adeyemi,Cloud Deployment Console,"Deployment logs show only the final status line; earlier build output is missing.",low,deployment,open,2026-12-03T15:00:00
+TKT-1023,Isabella Rossi,Inventory Management,"Low-stock alerts fire for SKUs that are marked as discontinued.",low,notifications,pending,2026-12-03T16:15:00
+TKT-1024,Arjun Kapoor,Mobile App,"Offline tickets sync twice and create duplicate comments after the device reconnects.",high,integration,in_progress,2026-12-03T17:30:00
+TKT-1025,Nina Kowalski,Billing Dashboard,"The tax column is blank on invoices for customers in the EU.",high,billing,open,2026-12-04T08:05:00
+TKT-1026,Owen Brady,Client Portal,"Sessions time out after two minutes even when the user is actively working.",high,authentication,pending,2026-12-04T09:20:00
+TKT-1027,Fatima Zahra,API Gateway,"Bulk ticket lookups time out when more than 500 IDs are submitted in one request.",high,performance,open,2026-12-04T10:35:00
+TKT-1028,Ethan Cole,CRM,"Duplicate company records are created when a lead is converted twice in quick succession.",medium,data,in_progress,2026-12-04T11:50:00
+TKT-1029,Yuki Tanaka,Cloud Deployment Console,"A scheduled maintenance job overlaps the nightly backup and delays the release pipeline.",low,deployment,resolved,2026-12-04T13:05:00
+TKT-1030,Bianca Romano,HRMS,"Profile photo upload rejects valid PNG files larger than 2 MB.",low,ui,resolved,2026-12-04T14:20:00

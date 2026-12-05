@@ -1,4 +1,4 @@
-"""FastAPI application for the VJ Assist AI ticket access and preview API."""
+"""FastAPI application for ticket access, preview, and category prediction."""
 
 from __future__ import annotations
 
@@ -7,7 +7,9 @@ from pathlib import Path
 
 import pandas as pd
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+from models.predict import ModelArtifactsNotFound, predict_ticket_category
 
 DATA_PATH = Path(__file__).resolve().parent.parent / "data" / "tickets.csv"
 PREVIEW_DATA_PATH = (
@@ -90,6 +92,45 @@ class PreviewTicket(BaseModel):
     text_length: int = Field(ge=0)
     word_count: int = Field(ge=0)
     has_urgent_words: bool
+
+
+class PredictionRequest(BaseModel):
+    """A new ticket message to classify."""
+
+    text: str = Field(min_length=1, description="Ticket text to classify.")
+
+    @field_validator("text")
+    @classmethod
+    def text_must_not_be_blank(cls, value: str) -> str:
+        """Reject whitespace-only messages before inference."""
+        if not value.strip():
+            raise ValueError("text must not be blank")
+        return value.strip()
+
+
+class PredictionResponse(BaseModel):
+    """Predicted broad category and confidence-like scores."""
+
+    predicted_category: str
+    confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+    class_probabilities: dict[str, float] | None = None
+
+    @field_validator("class_probabilities")
+    @classmethod
+    def probabilities_must_be_valid(
+        cls, value: dict[str, float] | None
+    ) -> dict[str, float] | None:
+        """Ensure every probability is in range and distributed over classes."""
+        if value is None:
+            return value
+        for label, score in value.items():
+            if not 0.0 <= score <= 1.0:
+                raise ValueError(
+                    f"Probability for class {label!r} must be between 0 and 1."
+                )
+        if abs(sum(value.values()) - 1.0) > 1e-6:
+            raise ValueError("Class probabilities must sum to 1.")
+        return value
 
 
 class ProcessedDataError(ValueError):
@@ -250,10 +291,10 @@ TICKETS_BY_ID = {ticket.ticket_id: ticket for ticket in TICKETS}
 app = FastAPI(
     title="VJ Assist AI API",
     description=(
-        "Support ticket access and ML-ready ticket preview API for the "
-        "VJ Assist AI project."
+        "Support ticket access, ML-ready ticket preview, and category "
+        "prediction API for the VJ Assist AI project."
     ),
-    version="0.2.0",
+    version="0.3.0",
 )
 
 
@@ -297,6 +338,31 @@ def preview_tickets() -> list[PreviewTicket]:
             status_code=503,
             detail=f"Processed ticket data is unavailable: {exc}",
         ) from exc
+
+
+@app.post(
+    "/predict",
+    response_model=PredictionResponse,
+    summary="Predict a ticket category",
+)
+def predict_ticket(request: PredictionRequest) -> PredictionResponse:
+    """Return the model's broad category prediction for new ticket text."""
+    try:
+        result = predict_ticket_category(request.text)
+    except ModelArtifactsNotFound as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Prediction model is not available. {exc}",
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail="Prediction failed due to an unexpected error.",
+        ) from exc
+
+    return PredictionResponse(**result)
 
 
 @app.get(

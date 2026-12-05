@@ -1,6 +1,7 @@
 """Workspace Run entry point: smoke-test the API without starting a server."""
 
 import json
+from pathlib import Path
 
 from fastapi.testclient import TestClient
 
@@ -8,10 +9,12 @@ from app.main import app
 
 KNOWN_TICKET_ID = "TKT-1001"
 UNKNOWN_TICKET_ID = "TKT-9999"
+SAMPLE_REQUESTS_PATH = Path(__file__).resolve().parent / "sample_requests.json"
+EXPECTED_CATEGORIES = {"Account", "Billing", "General", "Technical"}
 
 
 def main() -> None:
-    """Exercise the required endpoints with TestClient and print results."""
+    """Exercise every route with TestClient and print actual results."""
     client = TestClient(app)
 
     health_response = client.get("/health")
@@ -46,6 +49,52 @@ def main() -> None:
         f"{alias_response.status_code} ({len(alias_tickets)} records)"
     )
 
+    samples = json.loads(SAMPLE_REQUESTS_PATH.read_text(encoding="utf-8"))
+    if not isinstance(samples, list) or not samples:
+        raise SystemExit("sample_requests.json must contain a non-empty list")
+
+    prediction_statuses: list[int] = []
+    for sample in samples:
+        text = sample.get("text", "")
+        scenario = sample.get("scenario", "sample")
+        response = client.post("/predict", json={"text": text})
+        print(f"POST /predict ({scenario}) -> {response.status_code}")
+        print(json.dumps(response.json(), indent=2))
+        prediction_statuses.append(response.status_code)
+
+        if response.status_code == 200:
+            body = response.json()
+            if body["predicted_category"] not in EXPECTED_CATEGORIES:
+                raise SystemExit(
+                    f"Unexpected category: {body['predicted_category']}"
+                )
+            if (
+                scenario in EXPECTED_CATEGORIES
+                and body["predicted_category"] != scenario
+            ):
+                raise SystemExit(
+                    f"Sample {scenario!r} predicted "
+                    f"{body['predicted_category']!r}"
+                )
+            confidence = body["confidence"]
+            if confidence is not None and not 0.0 <= confidence <= 1.0:
+                raise SystemExit(f"Confidence outside [0, 1]: {confidence}")
+            probabilities = body["class_probabilities"]
+            if probabilities is not None:
+                if not all(0.0 <= score <= 1.0 for score in probabilities.values()):
+                    raise SystemExit("A class probability is outside [0, 1]")
+                if abs(sum(probabilities.values()) - 1.0) > 1e-6:
+                    raise SystemExit("Class probabilities do not sum to 1")
+
+    if 503 in prediction_statuses:
+        raise SystemExit(
+            "Prediction artifacts are missing. Run `uv run python train_model.py` first."
+        )
+
+    blank_response = client.post("/predict", json={"text": "   "})
+    print(f"POST /predict (blank) -> {blank_response.status_code}")
+    print(json.dumps(blank_response.json(), indent=2))
+
     status_codes = [
         health_response.status_code,
         tickets_response.status_code,
@@ -53,8 +102,13 @@ def main() -> None:
         missing_response.status_code,
         preview_response.status_code,
         alias_response.status_code,
+        *prediction_statuses,
+        blank_response.status_code,
     ]
-    if status_codes != [200, 200, 200, 404, 200, 200]:
+    expected_codes = [200, 200, 200, 404, 200, 200] + [
+        200
+    ] * len(prediction_statuses) + [422]
+    if status_codes != expected_codes:
         raise SystemExit(f"Smoke checks failed with status codes {status_codes}")
     if alias_tickets != preview_tickets:
         raise SystemExit("Preview alias returned different data")

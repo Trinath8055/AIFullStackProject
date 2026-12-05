@@ -2,7 +2,7 @@
 
 VJ Assist AI is **one full-stack support-ticket triage project** built
 incrementally over 14 days. Each day extends the same `app/` package and the
-same FastAPI application; there are no separate Day 1/Day 2 applications or
+same FastAPI application; there are no separate day-specific applications or
 duplicate entry points.
 
 Current progress:
@@ -10,6 +10,8 @@ Current progress:
 - **Day 1:** CSV-backed ticket access API with health, list, and detail routes.
 - **Day 2:** deterministic cleaning/feature pipeline and ML-ready ticket
   preview routes.
+- **Day 3:** TF-IDF + MultinomialNB ticket-category classifier with saved
+  artifacts and a `POST /predict` route.
 
 ## Project structure
 
@@ -17,27 +19,37 @@ Current progress:
 AIFullStackProject/
 ├── app/
 │   ├── __init__.py
-│   └── main.py                 # Single app: Day 1 routes + Day 2 preview routes
+│   └── main.py                 # Single app: Day 1 + Day 2 + Day 3 routes
+├── artifacts/
+│   ├── trained_model.pkl       # Day 3: fitted MultinomialNB classifier
+│   └── vectorizer.pkl          # Day 3: fitted TF-IDF vectorizer
 ├── data/
 │   ├── tickets.csv             # Day 1: 30 curated support tickets
 │   ├── raw_tickets.csv         # Day 2: 35 deliberately noisy source tickets
-│   └── processed_tickets.csv   # Day 2: 32 cleaned, feature-engineered tickets
+│   └── processed_tickets.csv   # Day 2/3: 32 cleaned, feature-engineered rows
 ├── docs/
-│   ├── implementation.md       # Architecture, pipeline, API, and verification
-│   └── submission-report.md    # Day 1-2 assessment write-up
+│   ├── implementation.md       # Architecture, pipeline, model, and verification
+│   └── submission-report.md    # Plain-language assessment write-up
 ├── models/
-│   └── __init__.py             # Future ML model extension point
+│   ├── __init__.py
+│   └── predict.py              # Day 3: cached artifact loading and inference
 ├── requirements/
 │   ├── day-1-foundation.md     # Day 1 specification
-│   └── day-2-data-pipeline.md  # Day 2 specification
+│   ├── day-2-data-pipeline.md  # Day 2 specification
+│   └── day-3-model-training.md # Day 3 specification
 ├── utils/
 │   └── __init__.py             # Shared utility extension point
 ├── tests/
+│   ├── conftest.py             # Shared Day 3 training fixtures
 │   ├── test_api.py             # Day 1 endpoint tests
 │   ├── test_preprocess.py      # Day 2 pipeline tests
-│   └── test_preview_api.py     # Day 2 preview endpoint tests
+│   ├── test_preview_api.py     # Day 2 preview endpoint tests
+│   ├── test_predict_api.py     # Day 3 prediction and regression tests
+│   └── test_training.py        # Day 3 training pipeline tests
 ├── preprocess.py               # Day 2 pipeline CLI
-├── main.py                     # In-process smoke runner for all routes
+├── train_model.py              # Day 3 training CLI
+├── sample_requests.json        # Day 3 fictional prediction examples
+├── main.py                     # In-process TestClient smoke runner
 ├── requirements.txt            # pip dependency mirror
 ├── pyproject.toml
 ├── uv.lock
@@ -45,9 +57,16 @@ AIFullStackProject/
 └── README.md
 ```
 
-## Quick start
+## Stack
 
-### With uv (preferred)
+- Python 3.10+ (the workspace runs Python 3.14.7)
+- FastAPI, Pydantic, Uvicorn
+- pandas, NumPy
+- scikit-learn, joblib
+- pytest and FastAPI `TestClient`
+- uv for dependency management, with pip as a fallback
+
+## Quick start
 
 Run these commands from the project root (Windows PowerShell shown):
 
@@ -55,17 +74,24 @@ Run these commands from the project root (Windows PowerShell shown):
 cd C:\Users\trina\OneDrive\Desktop\AIFullStackProject
 uv sync
 uv run python preprocess.py
+uv run python train_model.py
 uv run pytest
-uv run uvicorn app.main:app --reload
+uv run python main.py
 ```
 
 `uv sync` installs all runtime and development dependencies into `.venv` using
 `pyproject.toml` and `uv.lock`; no manual virtual-environment activation is
-required. Then open <http://127.0.0.1:8000/docs>. Press `Ctrl+C` in the
-terminal to stop Uvicorn.
+required.
 
-This workflow was verified live: `/health`, `/tickets`, `/tickets/preview`,
-`/t/preview`, and `/docs` all returned HTTP 200.
+To start the API locally in a normal terminal, use:
+
+```powershell
+uv run uvicorn app.main:app --reload
+```
+
+Then open <http://127.0.0.1:8000/docs>. Day 3 verification in this workspace
+used `TestClient` only; Uvicorn was not started for the Day 3 checks. The
+Day 1/Day 2 routes had been checked with Uvicorn earlier in the project.
 
 ### With pip (fallback)
 
@@ -78,6 +104,7 @@ source .venv/bin/activate
 
 python -m pip install -r requirements.txt
 python preprocess.py
+python train_model.py
 python -m pytest
 python -m uvicorn app.main:app --reload
 ```
@@ -87,7 +114,7 @@ without uv.
 
 ## API
 
-The Day 1 and Day 2 routes live in the same FastAPI app.
+All routes live in the same FastAPI application.
 
 | Progress | Method | Path | Description |
 | --- | --- | --- | --- |
@@ -96,29 +123,48 @@ The Day 1 and Day 2 routes live in the same FastAPI app.
 | Day 1 | GET | `/tickets/{ticket_id}` | One known ticket; unknown IDs return 404. |
 | Day 2 | GET | `/tickets/preview` | First 10 processed, ML-ready tickets. |
 | Day 2 | GET | `/t/preview` | Alias returning identical data. |
+| Day 3 | POST | `/predict` | Predict `Billing`, `Technical`, `Account`, or `General`. |
 
-Examples:
+### Prediction request
 
-```text
-GET /health
-GET /tickets
-GET /tickets/TKT-1001
-GET /tickets/TKT-9999          -> 404 {"detail": "Ticket 'TKT-9999' not found"}
-GET /tickets/preview           -> 10 processed records
-GET /t/preview                 -> identical 10 records
+```json
+{
+  "text": "The invoice total is incorrect and I was charged twice."
+}
 ```
 
-Preview behavior:
+### Prediction response
 
-- Reads `data/processed_tickets.csv` per request; preprocessing is never run
-  inside an API request.
-- Returns `[]` for a valid header-only processed CSV.
-- Returns `404` when processed data is missing, with a reminder to run
-  `preprocess.py`.
-- Returns `503` when the processed file is unreadable or has an invalid
-  schema/data.
+```json
+{
+  "predicted_category": "Billing",
+  "confidence": 0.9386,
+  "class_probabilities": {
+    "Account": 0.0161,
+    "Billing": 0.9386,
+    "General": 0.0351,
+    "Technical": 0.0102
+  }
+}
+```
 
-## Data pipeline
+`confidence` is the model probability for the predicted class. It is a
+confidence-like score, not a calibrated production probability.
+`class_probabilities` is nullable for models that do not implement
+`predict_proba`.
+
+Prediction error behavior:
+
+| Condition | Result |
+| --- | --- |
+| Blank or malformed `text` | `422` with validation detail |
+| Missing `artifacts/trained_model.pkl` or `artifacts/vectorizer.pkl` | `503` with a reminder to run `train_model.py` |
+| Unexpected inference failure | `500` with a generic message |
+| Successful prediction | `200` |
+
+There is no hardcoded fallback category.
+
+## Data pipeline (Day 2)
 
 `data/raw_tickets.csv` contains 35 deliberately noisy records. The
 `preprocess.py` pipeline validates the source, cleans text and categoricals,
@@ -143,6 +189,136 @@ See [the implementation guide](docs/implementation.md#4-day-2-data-pipeline)
 for the full cleaning rules, defaults, feature definitions, and validation
 checks.
 
+## Day 3 model
+
+### Training source
+
+`train_model.py` reads `data/processed_tickets.csv` (32 rows, 10 columns) and
+uses `model_text` as the text feature. It does not run preprocessing inside the
+API.
+
+### Category mapping
+
+| Source category | Broad target |
+| --- | --- |
+| `billing` | `Billing` |
+| `authentication`, `permissions`, `account` | `Account` |
+| `integration`, `deployment`, `performance`, `data`, `notifications`, `ui`, `technical` | `Technical` |
+| `general`, `other` | `General` |
+
+Source labels are trimmed and lowercased before mapping. Unknown non-blank
+labels raise a clear training error instead of being silently mapped.
+
+Actual source and mapped counts:
+
+```text
+Source categories:
+  authentication: 4   billing: 4        data: 4
+  deployment: 4       general: 1        integration: 4
+  notifications: 3    performance: 3    permissions: 2
+  ui: 3
+
+Mapped classes:
+  Account: 6          Billing: 4
+  General: 1          Technical: 21
+```
+
+### Split and configuration
+
+```text
+Usable rows: 32
+Train rows: 24
+Test rows: 8
+Random state: 42
+Test size: 0.25
+```
+
+Train distribution: `Account 4`, `Billing 3`, `General 1`, `Technical 16`.
+
+Test distribution: `Account 2`, `Billing 1`, `Technical 5`, `General 0`.
+
+The single `General` row is a singleton class, so it is kept in training rather
+than forcing an unsafe stratified test split. The test metrics therefore do not
+measure `General` recall.
+
+Vectorizer and model:
+
+```text
+TfidfVectorizer(
+    lowercase=True,
+    stop_words="english",
+    ngram_range=(1, 2),
+    max_features=5000,
+)
+MultinomialNB(alpha=0.1, fit_prior=False)
+```
+
+The vectorizer is fit on training text only during evaluation. The default
+learned class prior caused the baseline to predict `Technical` for every
+held-out row because the dataset is tiny and imbalanced (21 Technical rows vs 1
+General row). The uniform prior and lighter smoothing keep the baseline usable
+for this demo; this is not a production model.
+
+### Actual metrics
+
+```text
+Accuracy: 0.6250
+Macro F1: 0.5357   # includes General as a zero-support class
+```
+
+```text
+              precision    recall  f1-score   support
+
+     Account       0.40      1.00      0.57         2
+     Billing       1.00      1.00      1.00         1
+     General       0.00      0.00      0.00         0
+   Technical       1.00      0.40      0.57         5
+
+    accuracy                           0.62         8
+   macro avg       0.60      0.60      0.54         8
+weighted avg       0.85      0.62      0.62         8
+```
+
+Confusion matrix:
+
+```text
+           Account  Billing  General  Technical
+Account          2        0        0          0
+Billing          0        1        0          0
+General          0        0        0          0
+Technical        3        0        0          2
+```
+
+**Small-data caveat:** 32 rows across four classes is far too small for a
+reliable classifier. The test set has only eight rows, `General` has no test
+rows, and the metrics are sensitive to the fixed split. Treat this as a working
+baseline and demonstration, not evidence of production accuracy.
+
+### Artifacts and inference
+
+```text
+artifacts/trained_model.pkl   27,639 bytes
+artifacts/vectorizer.pkl      17,553 bytes
+```
+
+`models/predict.py` loads and caches the artifacts once, normalizes input text
+with the Day 2 rules, rejects blank text, and returns the predicted category,
+confidence, and class probabilities. The training CLI reloads the saved
+artifacts and performs a sample prediction before reporting success.
+
+### Sample requests
+
+`sample_requests.json` contains five fictional messages. Actual `TestClient`
+results with the saved artifacts:
+
+| Scenario | Predicted | Confidence |
+| --- | --- | --- |
+| Billing | `Billing` | 0.9386 |
+| Technical | `Technical` | 0.5604 |
+| Account | `Account` | 0.7007 |
+| General | `General` | 0.9231 |
+| Technical | `Technical` | 0.5558 |
+
 ## Verification
 
 Automated tests:
@@ -151,8 +327,18 @@ Automated tests:
 uv run pytest -v
 ```
 
-Latest result: **27 passed** (one upstream Starlette/httpx deprecation
+Latest result: **52 passed** (one upstream Starlette/httpx deprecation
 warning).
+
+| File | Tests | Coverage |
+| --- | --- | --- |
+| `tests/test_api.py` | 6 | Day 1 health, list, detail, 404, unique IDs, allowed values |
+| `tests/test_preprocess.py` | 16 | Cleaning, defaults, drops, features, schema, export, errors |
+| `tests/test_preview_api.py` | 5 | Preview limit/fields, alias, 404, header-only, invalid schema |
+| `tests/test_training.py` | 12 | Mapping, validation, split, artifacts, reload, failure paths |
+| `tests/test_predict_api.py` | 13 | Samples, probabilities, `422`/`503`/`500`, Day 1/2 regressions |
+
+All 27 Day 1/Day 2 tests are preserved and still pass.
 
 In-process smoke test for every route:
 
@@ -160,11 +346,11 @@ In-process smoke test for every route:
 uv run python main.py
 ```
 
-The suite covers Day 1 endpoint behavior, preprocessing rules, feature
-correctness, output schema/export integrity, preview limits, alias parity,
-404 handling for missing processed data, and 503 handling for invalid data.
-Live-server results are recorded in the
-[implementation guide](docs/implementation.md#6-verification).
+The smoke runner checks `/health`, `/tickets`, `/tickets/{ticket_id}`,
+`/tickets/preview`, `/t/preview`, all five `/predict` samples, and a blank
+prediction. It prints actual status codes and JSON, and confirms the preview
+alias returns identical data. Day 3 was verified with `TestClient`; no Uvicorn
+server, Swagger UI, or browser test is claimed for Day 3.
 
 ## Documentation
 
@@ -172,16 +358,19 @@ Live-server results are recorded in the
   Day 1 requirements and constraints.
 - [`requirements/day-2-data-pipeline.md`](requirements/day-2-data-pipeline.md) -
   Day 2 requirements and deliverables.
+- [`requirements/day-3-model-training.md`](requirements/day-3-model-training.md) -
+  Day 3 requirements and deliverables.
 - [`docs/implementation.md`](docs/implementation.md) - architecture, runtime
-  behavior, pipeline details, API contracts, design decisions, and
+  behavior, pipeline and model details, API contracts, design decisions, and
   verification evidence.
 - [`docs/submission-report.md`](docs/submission-report.md) - plain-language
-  Day 1 and Day 2 assessment write-up.
+  assessment write-up.
 
-## Day 3 readiness
+## Day 4 readiness
 
-`model_text` is ready for vectorization, and `text_length`, `word_count`, and
-`has_urgent_words` are numeric/boolean features available to a future
-classifier. Day 3 can add training and prediction modules under `models/` and
-expose them through new routes in the same `app/` application without changing
-the existing data contracts.
+Day 3 adds a working end-to-end baseline: processed data -> vectorizer ->
+classifier -> saved artifacts -> reusable inference -> validated API route.
+Day 4 can extend this without changing the Day 1/Day 2 contracts, for example
+by adding request logging, richer prediction metadata, or a larger labeled
+dataset. The main limitation to address first is data volume and class balance,
+especially for `General`.

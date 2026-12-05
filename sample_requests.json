@@ -1,0 +1,22 @@
+[
+  {
+    "scenario": "Billing",
+    "text": "The billing dashboard shows an incorrect invoice total and a duplicate charge for the same subscription."
+  },
+  {
+    "scenario": "Technical",
+    "text": "The API gateway times out during deployment and the application returns a 500 error."
+  },
+  {
+    "scenario": "Account",
+    "text": "I cannot log in after resetting my password and my account permissions are missing."
+  },
+  {
+    "scenario": "General",
+    "text": "How do I check my leave balance for this quarter?"
+  },
+  {
+    "scenario": "Technical",
+    "text": "The mobile app page is very slow and the inventory report fails to export."
+  }
+]

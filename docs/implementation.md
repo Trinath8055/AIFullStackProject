@@ -1,14 +1,15 @@
 # Implementation Guide
 
-This document describes how the VJ Assist AI Day 1, Day 2, and Day 3 features
-are implemented. The original specifications are preserved in
+This document describes how the VJ Assist AI Day 1, Day 2, Day 3, and Day 4
+features are implemented. The original specifications are preserved in
 [`requirements/`](../requirements/).
 
 ## 1. Architecture at a glance
 
 VJ Assist AI is a single FastAPI application. Day 1 ticket access, Day 2
-preview, and Day 3 prediction routes live in the same `app/` package and are
-served by the same entry point, `app.main:app`.
+preview, Day 3 Naive Bayes prediction, and Day 4 Logistic Regression prediction
+live in the same `app/` package and are served by the same entry point,
+`app.main:app`.
 
 ```text
 Client
@@ -22,13 +23,17 @@ FastAPI app (app/main.py)
   |-- GET /tickets/preview  --\
   |-- GET /t/preview        --- read data/processed_tickets.csv per request
   |-- POST /predict         --- models/predict.py -> artifacts/*.pkl
+  |-- POST /predict/logistic --- models/pipeline_predict.py -> models/model.joblib
   |
   +-- preprocess.py (offline CLI)
   |     data/raw_tickets.csv -> data/processed_tickets.csv
   |
   +-- train_model.py (offline CLI)
-        data/processed_tickets.csv -> artifacts/trained_model.pkl
-                                   -> artifacts/vectorizer.pkl
+  |     data/processed_tickets.csv -> artifacts/trained_model.pkl
+  |                                -> artifacts/vectorizer.pkl
+  |
+  +-- train.py (offline CLI)
+        data/processed_tickets.csv -> models/model.joblib
 ```
 
 Key decisions:
@@ -40,6 +45,8 @@ Key decisions:
   read the processed CSV and never run the pipeline.
 - Day 3 training runs only through the `train_model.py` CLI. Prediction
   requests load saved artifacts and never train a model.
+- Day 4 training runs only through the `train.py` CLI. It saves one complete
+  pipeline, so the vectorizer and classifier cannot drift out of sync.
 - The static preview routes are registered before `/tickets/{ticket_id}` so
   `/tickets/preview` is not captured as a ticket ID.
 - Trained artifacts are cached per resolved path so repeated predictions do not
@@ -64,7 +71,7 @@ This keeps startup independent of Day 2 output: the app can start before
 `processed_tickets.csv` exists, and the preview route returns a clear error
 until the pipeline has been run.
 
-### Prediction requests
+### Day 3 prediction requests
 
 `POST /predict` validates the request body with `PredictionRequest`, then calls
 `models.predict.predict_ticket_category()`. That function normalizes the text,
@@ -74,6 +81,18 @@ first prediction and checked again on later calls if the path changes.
 
 The route never substitutes a hardcoded category. If artifacts are missing it
 returns `503`; if inference raises an unexpected exception it returns `500`.
+
+### Day 4 prediction requests
+
+`POST /predict/logistic` uses the same request and response models but calls
+`models.pipeline_predict.predict_ticket_category_pipeline()`. That function
+normalizes the text, loads the cached `models/model.joblib` pipeline, and runs
+`predict()` plus `predict_proba()` on the raw text. The pipeline applies the
+same TF-IDF transformation that was fitted during training.
+
+The Day 4 route is separate from `/predict` so the Day 3 contract remains
+stable. Missing `model.joblib` returns `503` with a reminder to run `train.py`;
+blank or punctuation-only text returns `422`; unexpected failures return `500`.
 
 ### Error mapping
 
@@ -86,7 +105,8 @@ returns `503`; if inference raises an unexpected exception it returns `500`.
 | Invalid integer/boolean value or invalid row | `503` |
 | Day 1 ticket ID not found | `404` |
 | Prediction text blank or malformed | `422` |
-| Prediction artifacts missing | `503` with a reminder to run `train_model.py` |
+| Day 3 prediction artifacts missing | `503` with a reminder to run `train_model.py` |
+| Day 4 `models/model.joblib` missing | `503` with a reminder to run `train.py` |
 | Unexpected prediction failure | `500` with a generic message |
 
 ## 3. Day 1: ticket access API
@@ -422,11 +442,181 @@ with the saved artifacts:
 Tests monkeypatch missing artifacts and a simulated inference failure to verify
 the `503` and `500` paths. The route never returns a hardcoded category.
 
-## 8. Verification
+## 8. Day 4: Logistic Regression pipeline
+
+### Training source and reuse
+
+`train.py` reads the same `data/processed_tickets.csv` as Day 3 and reuses the
+validated Day 3 helpers:
+
+- `prepare_training_data()` validates text and labels, maps the ten detailed
+  categories to the four broad classes, and drops unusable rows.
+- `split_dataset()` creates the deterministic 75/25 split and holds the
+  singleton `General` class in training.
+
+Reusing these functions avoids duplicating the Day 3 edge-case handling and
+keeps the comparison between models fair.
+
+### Pipeline configuration
+
+```text
+TfidfVectorizer(
+    lowercase=True,
+    stop_words="english",
+    ngram_range=(1, 2),
+    max_features=5000,
+    sublinear_tf=True,
+)
+LogisticRegression(
+    max_iter=2000,
+    class_weight="balanced",
+    solver="lbfgs",
+    random_state=42,
+)
+```
+
+The pipeline is fitted on training text only:
+
+```python
+pipeline.fit(train_data[TEXT_COLUMN], train_data[TARGET_COLUMN])
+```
+
+This fits TF-IDF on the training vocabulary and then fits Logistic Regression
+on the transformed training matrix. Test text is transformed with the training
+vocabulary, so the held-out rows do not leak into the feature space.
+
+### Split and actual metrics
+
+```text
+Train rows: 24
+Test rows: 8
+Random state: 42
+Test size: 0.25
+Singleton class held in training: General
+```
+
+```text
+Accuracy: 0.7500
+Macro F1: 0.3750
+```
+
+```text
+              precision    recall  f1-score   support
+
+     Account       1.00      0.50      0.67         2
+     Billing       0.00      0.00      0.00         1
+     General       0.00      0.00      0.00         0
+   Technical       0.71      1.00      0.83         5
+
+    accuracy                           0.75         8
+   macro avg       0.43      0.38      0.38         8
+weighted avg       0.70      0.75      0.69         8
+```
+
+Confusion matrix:
+
+```text
+           Account  Billing  General  Technical
+Account          1        0        0          1
+Billing          0        0        0          1
+General          0        0        0          0
+Technical        0        0        0          5
+```
+
+### Day 3 vs Day 4
+
+| Model | Accuracy | Macro F1 |
+| --- | ---: | ---: |
+| Day 3 Naive Bayes | 0.625 | 0.536 |
+| Day 4 Logistic Regression | 0.750 | 0.375 |
+
+Day 4 has higher accuracy but lower macro F1. It finds the majority Technical
+class reliably, but it misses the only Billing test ticket. This is the
+accuracy trap: a higher headline number can hide a model that ignores a rare
+but important class.
+
+The Billing failure is explainable from the training data. The Billing examples
+are all tax-column issues, so the model associates Billing with `tax`,
+`billing dashboard`, `column`, `blank`, and `eu`. The test Billing ticket is an
+export timeout with a 500 error, which looks Technical. A Technical training
+ticket also contains “billing dashboard refund approval emails”, creating label
+overlap. The problem is data volume and label ambiguity, not a pipeline bug.
+
+### Artifact and inference
+
+```text
+models/model.joblib    31,852 bytes
+```
+
+The saved object is the complete fitted pipeline. It contains:
+
+- the TF-IDF vocabulary and IDF weights;
+- the Logistic Regression coefficients;
+- the class labels and pipeline structure.
+
+`models/pipeline_predict.py`:
+
+- checks that `models/model.joblib` exists;
+- loads it with joblib and caches it per resolved path;
+- normalizes input with `preprocess.normalize_text()`;
+- rejects non-string, blank, and punctuation-only input;
+- runs `predict()` and `predict_proba()`;
+- maps probabilities to `classifier.classes_`;
+- validates probability ranges and the sum-to-one rule;
+- distinguishes a missing file from an inference failure.
+
+### API contract
+
+Request:
+
+```json
+{"text": "The billing dashboard shows an incorrect invoice total and a duplicate charge for the same subscription."}
+```
+
+Response:
+
+```json
+{
+  "predicted_category": "Billing",
+  "confidence": 0.4309,
+  "class_probabilities": {
+    "Account": 0.1860,
+    "Billing": 0.4309,
+    "General": 0.1209,
+    "Technical": 0.2622
+  }
+}
+```
+
+The response shape is identical to Day 3. The Day 4 probabilities are lower and
+less extreme because Logistic Regression with balanced class weights is less
+confident than the Day 3 Naive Bayes baseline. Neither model is calibrated on
+32 tickets.
+
+### Day 4 sample results
+
+| Scenario | Predicted | Confidence |
+| --- | --- | --- |
+| Billing | `Billing` | 0.4309 |
+| Technical | `Technical` | 0.4358 |
+| Account | `Account` | 0.3508 |
+| General | `General` | 0.4523 |
+| Technical | `Technical` | 0.4362 |
+
+### Error behavior
+
+| Condition | Result |
+| --- | --- |
+| Blank, whitespace-only, or punctuation-only text | `422` |
+| Missing `models/model.joblib` | `503` with a `train.py` reminder |
+| Unexpected inference exception | `500` with a generic message |
+| Successful prediction | `200` |
+
+## 9. Verification
 
 ### Automated tests
 
-The suite contains 52 tests:
+The suite contains 66 tests:
 
 | File | Tests | Coverage |
 | --- | --- | --- |
@@ -435,6 +625,7 @@ The suite contains 52 tests:
 | `tests/test_preview_api.py` | 5 | Preview limit/fields, alias, 404, header-only, invalid schema |
 | `tests/test_training.py` | 12 | Mapping, validation, split, artifacts, reload, failure paths |
 | `tests/test_predict_api.py` | 13 | Samples, probabilities, 422/503/500, Day 1/2 regressions |
+| `tests/test_pipeline_predict_api.py` | 14 | Day 4 samples, probabilities, 422/503/500, Day 3 regression, OpenAPI |
 
 Run them with:
 
@@ -444,8 +635,10 @@ uv run pytest -v
 python -m pytest -v
 ```
 
-Latest result: **52 passed** (one upstream Starlette/httpx deprecation
-warning).
+Latest result: **66 passed** (one upstream Starlette/httpx deprecation
+warning). Reproducibility was also checked: Day 2 regenerated identical
+processed data, Day 3 reproduced 0.6250 accuracy / 0.5357 macro F1, and Day 4
+reproduced 0.7500 accuracy / 0.3750 macro F1.
 
 ### Smoke runner
 
@@ -456,8 +649,9 @@ uv run python main.py
 ```
 
 It checks `/health`, `/tickets`, `/tickets/TKT-1001`,
-`/tickets/TKT-9999`, both preview paths, all five prediction samples, and a
-blank prediction. Actual results:
+`/tickets/TKT-9999`, both preview paths, all five `/predict` samples, all five
+`/predict/logistic` samples, and blank predictions for both endpoints. Actual
+results:
 
 ```text
 GET /health -> 200
@@ -471,31 +665,36 @@ POST /predict (Technical) -> 200 -> Technical
 POST /predict (Account) -> 200 -> Account
 POST /predict (General) -> 200 -> General
 POST /predict (Technical) -> 200 -> Technical
+POST /predict/logistic (Billing) -> 200 -> Billing
+POST /predict/logistic (Technical) -> 200 -> Technical
+POST /predict/logistic (Account) -> 200 -> Account
+POST /predict/logistic (General) -> 200 -> General
+POST /predict/logistic (Technical) -> 200 -> Technical
 POST /predict (blank) -> 422
+POST /predict/logistic (blank) -> 422
 Smoke checks passed.
 ```
 
-Day 3 verification used `TestClient` only. No Uvicorn server, Swagger UI, or
-browser test is claimed for Day 3.
+Day 3 verification used `TestClient` only. Day 4 was also verified with a live
+Uvicorn server.
 
-### Live server check (Day 1/Day 2, earlier)
+### Live server check (Day 4)
 
-The Day 1/Day 2 routes had previously been started with
-`uv run uvicorn app.main:app` and verified over HTTP:
+I started `uv run uvicorn app.main:app --host 127.0.0.1 --port 8000` and checked
+the running server over HTTP:
 
 | Request | Result |
 | --- | --- |
-| `/health` | `200` |
-| `/tickets` | `200`, 30 tickets |
-| `/tickets/TKT-1001` | `200` |
-| `/tickets/TKT-9999` | `404` |
-| `/tickets/preview` | `200`, 10 records |
-| `/t/preview` | `200`, 10 identical records |
-| `/docs` and `/openapi.json` | `200` |
+| `GET /health` | `200`, 30 tickets |
+| `GET /docs` | `200`, Swagger UI HTML |
+| `GET /openapi.json` | `200` |
+| `POST /predict` | `200`, Billing at 0.9386 |
+| `POST /predict/logistic` | `200`, Billing at 0.4309 |
+| `POST /predict/logistic` with blank text | `422` |
 
-The server was stopped after that earlier check. It was not used for Day 3.
+The server was stopped after the checks.
 
-## 9. Design decisions
+## 10. Design decisions
 
 - **Single application:** extending one `app/` package avoids duplicated
   entry points and keeps Day 1 behavior intact as later days are added.
@@ -520,29 +719,35 @@ The server was stopped after that earlier check. It was not used for Day 3.
   demo baseline, not a production model.
 - **Cached artifacts:** repeated predictions reuse the loaded vectorizer and
   classifier, while a retrain clears the cache.
+- **One pipeline artifact:** Day 4 saves the vectorizer and classifier together,
+  so a model can never be served with a mismatched transformation.
+- **Separate prediction routes:** `/predict` keeps the Day 3 contract stable
+  while `/predict/logistic` exposes the Day 4 model for comparison.
 - **uv first, pip fallback:** `uv sync`/`uv run` is the preferred workflow;
   `requirements.txt` remains aligned for environments without uv.
-- **No false live claims:** Day 3 was verified with `TestClient` in the
-  browser-based workspace.
+- **Honest verification claims:** Day 3 was verified with `TestClient`. Day 4
+  was verified with both `TestClient` and a live Uvicorn server.
 
-## 10. Extension points and Day 4 readiness
+## 11. Extension points and next steps
 
 `models/` and `utils/` remain the extension points for future ML and shared
-utility code. Day 4 can build on the existing prediction boundary without
-changing the Day 1 or Day 2 response contracts.
+utility code. The existing prediction boundary can grow without changing the
+Day 1 or Day 2 response contracts.
 
-The most important Day 4 improvement is data, not model complexity: 32 rows and
-one `General` example are not enough for reliable routing. Additional labeled
-tickets, especially for `General` and `Account`, would make evaluation more
-meaningful. Other safe extensions include request logging, richer prediction
-metadata, and a larger held-out evaluation set.
+The most important improvement is data, not model complexity: 32 rows and one
+`General` example are not enough for reliable routing. Additional labeled
+tickets, especially for `General`, `Billing`, and `Account`, would make
+evaluation more meaningful. Cross-validation would also give a more stable
+estimate than one fixed 24/8 split. Other safe extensions include request
+logging, richer prediction metadata, and a model version field in the response.
 
-## 11. Reproduce from scratch
+## 12. Reproduce from scratch
 
 ```bash
 uv sync
 uv run python preprocess.py
 uv run python train_model.py
+uv run python train.py
 uv run pytest
 uv run python main.py
 ```
@@ -554,4 +759,4 @@ uv run uvicorn app.main:app --reload
 ```
 
 Then open <http://127.0.0.1:8000/docs>. Day 3 checks in this workspace used
-`TestClient` instead of a live server.
+`TestClient`; Day 4 was also checked against a live Uvicorn server.

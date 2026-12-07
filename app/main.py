@@ -9,6 +9,10 @@ import pandas as pd
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field, field_validator
 
+from models.pipeline_predict import (
+    PipelineArtifactsNotFound,
+    predict_ticket_category_pipeline,
+)
 from models.predict import ModelArtifactsNotFound, predict_ticket_category
 
 DATA_PATH = Path(__file__).resolve().parent.parent / "data" / "tickets.csv"
@@ -292,9 +296,10 @@ app = FastAPI(
     title="VJ Assist AI API",
     description=(
         "Support ticket access, ML-ready ticket preview, and category "
-        "prediction API for the VJ Assist AI project."
+        "prediction APIs for the VJ Assist AI project. Day 3 uses Naive "
+        "Bayes; Day 4 adds a Logistic Regression pipeline."
     ),
-    version="0.3.0",
+    version="0.4.0",
 )
 
 
@@ -343,7 +348,7 @@ def preview_tickets() -> list[PreviewTicket]:
 @app.post(
     "/predict",
     response_model=PredictionResponse,
-    summary="Predict a ticket category",
+    summary="Predict a ticket category (Day 3 Naive Bayes)",
 )
 def predict_ticket(request: PredictionRequest) -> PredictionResponse:
     """Return the model's broad category prediction for new ticket text."""
@@ -353,6 +358,31 @@ def predict_ticket(request: PredictionRequest) -> PredictionResponse:
         raise HTTPException(
             status_code=503,
             detail=f"Prediction model is not available. {exc}",
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail="Prediction failed due to an unexpected error.",
+        ) from exc
+
+    return PredictionResponse(**result)
+
+
+@app.post(
+    "/predict/logistic",
+    response_model=PredictionResponse,
+    summary="Predict a ticket category (Day 4 Logistic Regression)",
+)
+def predict_ticket_logistic(request: PredictionRequest) -> PredictionResponse:
+    """Return the Day 4 pipeline's category prediction and probabilities."""
+    try:
+        result = predict_ticket_category_pipeline(request.text)
+    except PipelineArtifactsNotFound as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Logistic Regression model is not available. {exc}",
         ) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

@@ -12,6 +12,9 @@ Current progress:
   preview routes.
 - **Day 3:** TF-IDF + MultinomialNB ticket-category classifier with saved
   artifacts and a `POST /predict` route.
+- **Day 4:** TF-IDF + Logistic Regression scikit-learn pipeline with held-out
+  evaluation, a single `models/model.joblib` artifact, and a
+  `POST /predict/logistic` route.
 
 ## Project structure
 
@@ -19,36 +22,41 @@ Current progress:
 AIFullStackProject/
 ├── app/
 │   ├── __init__.py
-│   └── main.py                 # Single app: Day 1 + Day 2 + Day 3 routes
+│   └── main.py                 # Single app: Day 1 + Day 2 + Day 3 + Day 4 routes
 ├── artifacts/
 │   ├── trained_model.pkl       # Day 3: fitted MultinomialNB classifier
 │   └── vectorizer.pkl          # Day 3: fitted TF-IDF vectorizer
 ├── data/
 │   ├── tickets.csv             # Day 1: 30 curated support tickets
 │   ├── raw_tickets.csv         # Day 2: 35 deliberately noisy source tickets
-│   └── processed_tickets.csv   # Day 2/3: 32 cleaned, feature-engineered rows
+│   └── processed_tickets.csv   # Day 2/3/4: 32 cleaned, feature-engineered rows
 ├── docs/
 │   ├── implementation.md       # Architecture, pipeline, model, and verification
 │   └── submission-report.md    # Plain-language assessment write-up
 ├── models/
 │   ├── __init__.py
+│   ├── model.joblib            # Day 4: saved TF-IDF + Logistic Regression pipeline
+│   ├── pipeline_predict.py     # Day 4: cached pipeline loading and inference
 │   └── predict.py              # Day 3: cached artifact loading and inference
 ├── requirements/
 │   ├── day-1-foundation.md     # Day 1 specification
 │   ├── day-2-data-pipeline.md  # Day 2 specification
-│   └── day-3-model-training.md # Day 3 specification
+│   ├── day-3-model-training.md # Day 3 specification
+│   └── day-4-ml-pipeline.md    # Day 4 specification
 ├── utils/
 │   └── __init__.py             # Shared utility extension point
 ├── tests/
-│   ├── conftest.py             # Shared Day 3 training fixtures
+│   ├── conftest.py             # Shared training fixtures
 │   ├── test_api.py             # Day 1 endpoint tests
 │   ├── test_preprocess.py      # Day 2 pipeline tests
 │   ├── test_preview_api.py     # Day 2 preview endpoint tests
+│   ├── test_pipeline_predict_api.py # Day 4 prediction API tests
 │   ├── test_predict_api.py     # Day 3 prediction and regression tests
 │   └── test_training.py        # Day 3 training pipeline tests
 ├── preprocess.py               # Day 2 pipeline CLI
 ├── train_model.py              # Day 3 training CLI
-├── sample_requests.json        # Day 3 fictional prediction examples
+├── train.py                    # Day 4 Logistic Regression pipeline CLI
+├── sample_requests.json        # Fictional prediction examples
 ├── main.py                     # In-process TestClient smoke runner
 ├── requirements.txt            # pip dependency mirror
 ├── pyproject.toml
@@ -75,6 +83,7 @@ cd C:\Users\trina\OneDrive\Desktop\AIFullStackProject
 uv sync
 uv run python preprocess.py
 uv run python train_model.py
+uv run python train.py
 uv run pytest
 uv run python main.py
 ```
@@ -90,8 +99,8 @@ uv run uvicorn app.main:app --reload
 ```
 
 Then open <http://127.0.0.1:8000/docs>. Day 3 verification in this workspace
-used `TestClient` only; Uvicorn was not started for the Day 3 checks. The
-Day 1/Day 2 routes had been checked with Uvicorn earlier in the project.
+used `TestClient` only. Day 4 was also checked against a live Uvicorn server;
+the Day 1/Day 2 routes had been checked with Uvicorn earlier in the project.
 
 ### With pip (fallback)
 
@@ -105,6 +114,7 @@ source .venv/bin/activate
 python -m pip install -r requirements.txt
 python preprocess.py
 python train_model.py
+python train.py
 python -m pytest
 python -m uvicorn app.main:app --reload
 ```
@@ -123,7 +133,8 @@ All routes live in the same FastAPI application.
 | Day 1 | GET | `/tickets/{ticket_id}` | One known ticket; unknown IDs return 404. |
 | Day 2 | GET | `/tickets/preview` | First 10 processed, ML-ready tickets. |
 | Day 2 | GET | `/t/preview` | Alias returning identical data. |
-| Day 3 | POST | `/predict` | Predict `Billing`, `Technical`, `Account`, or `General`. |
+| Day 3 | POST | `/predict` | Predict `Billing`, `Technical`, `Account`, or `General` with Naive Bayes. |
+| Day 4 | POST | `/predict/logistic` | Predict the same categories with the Logistic Regression pipeline. |
 
 ### Prediction request
 
@@ -159,6 +170,7 @@ Prediction error behavior:
 | --- | --- |
 | Blank or malformed `text` | `422` with validation detail |
 | Missing `artifacts/trained_model.pkl` or `artifacts/vectorizer.pkl` | `503` with a reminder to run `train_model.py` |
+| Missing `models/model.joblib` | `503` with a reminder to run `train.py` |
 | Unexpected inference failure | `500` with a generic message |
 | Successful prediction | `200` |
 
@@ -319,6 +331,109 @@ results with the saved artifacts:
 | General | `General` | 0.9231 |
 | Technical | `Technical` | 0.5558 |
 
+## Day 4 model
+
+### Pipeline
+
+`train.py` reuses the validated Day 3 data preparation and split, then trains
+one scikit-learn pipeline:
+
+```text
+TfidfVectorizer(
+    lowercase=True,
+    stop_words="english",
+    ngram_range=(1, 2),
+    max_features=5000,
+    sublinear_tf=True,
+)
+LogisticRegression(
+    max_iter=2000,
+    class_weight="balanced",
+    solver="lbfgs",
+    random_state=42,
+)
+```
+
+The vectorizer is fit on training text only. Test text is transformed with the
+training vocabulary, which prevents data leakage.
+
+### Split and actual metrics
+
+```text
+Train rows: 24
+Test rows: 8
+Random state: 42
+Test size: 0.25
+Singleton class held in training: General
+```
+
+```text
+Accuracy: 0.7500
+Macro F1: 0.3750
+```
+
+```text
+              precision    recall  f1-score   support
+
+     Account       1.00      0.50      0.67         2
+     Billing       0.00      0.00      0.00         1
+     General       0.00      0.00      0.00         0
+   Technical       0.71      1.00      0.83         5
+
+    accuracy                           0.75         8
+   macro avg       0.43      0.38      0.38         8
+weighted avg       0.70      0.75      0.69         8
+```
+
+Confusion matrix:
+
+```text
+           Account  Billing  General  Technical
+Account          1        0        0          1
+Billing          0        0        0          1
+General          0        0        0          0
+Technical        0        0        0          5
+```
+
+### Day 3 vs Day 4
+
+| Model | Accuracy | Macro F1 |
+| --- | ---: | ---: |
+| Day 3 Naive Bayes | 0.625 | 0.536 |
+| Day 4 Logistic Regression | 0.750 | 0.375 |
+
+Day 4 has higher accuracy but lower macro F1. It performs better on the
+majority Technical class and worse on the rare Billing class. This is the
+accuracy trap: a single number can hide a model that ignores an important
+category. With eight test rows, neither result is strong enough for a
+production decision.
+
+### Artifact and inference
+
+```text
+models/model.joblib    31,852 bytes
+```
+
+`models/pipeline_predict.py` loads and caches the complete pipeline, normalizes
+input with the Day 2 rules, rejects blank text, and returns the predicted
+category, confidence, and class probabilities. The pipeline contains both the
+TF-IDF vectorizer and the Logistic Regression classifier, so there are no
+separate artifacts to keep in sync.
+
+### Day 4 sample results
+
+| Scenario | Predicted | Confidence |
+| --- | --- | --- |
+| Billing | `Billing` | 0.4309 |
+| Technical | `Technical` | 0.4358 |
+| Account | `Account` | 0.3508 |
+| General | `General` | 0.4523 |
+| Technical | `Technical` | 0.4362 |
+
+The Day 4 probabilities are lower and less extreme than the Day 3 Naive Bayes
+probabilities. Neither model is calibrated on 32 tickets, so the confidence
+values should not be treated as production probabilities.
+
 ## Verification
 
 Automated tests:
@@ -327,7 +442,7 @@ Automated tests:
 uv run pytest -v
 ```
 
-Latest result: **52 passed** (one upstream Starlette/httpx deprecation
+Latest result: **66 passed** (one upstream Starlette/httpx deprecation
 warning).
 
 | File | Tests | Coverage |
@@ -337,8 +452,9 @@ warning).
 | `tests/test_preview_api.py` | 5 | Preview limit/fields, alias, 404, header-only, invalid schema |
 | `tests/test_training.py` | 12 | Mapping, validation, split, artifacts, reload, failure paths |
 | `tests/test_predict_api.py` | 13 | Samples, probabilities, `422`/`503`/`500`, Day 1/2 regressions |
+| `tests/test_pipeline_predict_api.py` | 14 | Day 4 samples, probabilities, `422`/`503`/`500`, Day 3 regression, OpenAPI |
 
-All 27 Day 1/Day 2 tests are preserved and still pass.
+All 52 Day 1-3 tests are preserved; 14 Day 4 tests bring the suite to 66.
 
 In-process smoke test for every route:
 
@@ -347,10 +463,12 @@ uv run python main.py
 ```
 
 The smoke runner checks `/health`, `/tickets`, `/tickets/{ticket_id}`,
-`/tickets/preview`, `/t/preview`, all five `/predict` samples, and a blank
-prediction. It prints actual status codes and JSON, and confirms the preview
-alias returns identical data. Day 3 was verified with `TestClient`; no Uvicorn
-server, Swagger UI, or browser test is claimed for Day 3.
+`/tickets/preview`, `/t/preview`, all five `/predict` samples, all five
+`/predict/logistic` samples, and blank predictions for both endpoints. It
+prints actual status codes and JSON, and confirms the preview alias returns
+identical data. Day 4 was also verified with a live Uvicorn server: `/health`,
+`/docs`, `/openapi.json`, `/predict`, and `/predict/logistic` returned the
+expected results over HTTP.
 
 ## Documentation
 
@@ -360,17 +478,21 @@ server, Swagger UI, or browser test is claimed for Day 3.
   Day 2 requirements and deliverables.
 - [`requirements/day-3-model-training.md`](requirements/day-3-model-training.md) -
   Day 3 requirements and deliverables.
+- [`requirements/day-4-ml-pipeline.md`](requirements/day-4-ml-pipeline.md) -
+  Day 4 requirements and deliverables.
 - [`docs/implementation.md`](docs/implementation.md) - architecture, runtime
   behavior, pipeline and model details, API contracts, design decisions, and
   verification evidence.
 - [`docs/submission-report.md`](docs/submission-report.md) - plain-language
   assessment write-up.
 
-## Day 4 readiness
+## Day 4 complete
 
-Day 3 adds a working end-to-end baseline: processed data -> vectorizer ->
-classifier -> saved artifacts -> reusable inference -> validated API route.
-Day 4 can extend this without changing the Day 1/Day 2 contracts, for example
-by adding request logging, richer prediction metadata, or a larger labeled
-dataset. The main limitation to address first is data volume and class balance,
-especially for `General`.
+Day 4 adds a proper scikit-learn pipeline: processed text -> TF-IDF ->
+Logistic Regression -> one saved artifact -> cached inference -> validated API
+route. The Day 1, Day 2, and Day 3 contracts remain intact.
+
+The main limitation is still the data: 32 cleaned tickets, one General example,
+and a single Billing test row. The next improvements should be more labeled
+tickets, clearer labeling rules, and cross-validation. A larger dataset matters
+more than a more complex model.

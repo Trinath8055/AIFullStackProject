@@ -21,6 +21,9 @@ env/
 # Logs
 *.log
 
+# Local reviewer feedback (runtime data, never committed)
+logs/
+
 # Editors and operating systems
 .vscode/
 .idea/

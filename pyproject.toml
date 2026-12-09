@@ -1,7 +1,7 @@
 [project]
 name = "vj-assist-ai"
-version = "0.4.0"
-description = "Support ticket ingestion, preprocessing, preview, and Naive Bayes / Logistic Regression prediction APIs"
+version = "0.6.0"
+description = "Support ticket ingestion, explainable classification, human review queue, model versioning, and controlled retraining APIs"
 requires-python = ">=3.10"
 dependencies = [
     "fastapi>=0.110",

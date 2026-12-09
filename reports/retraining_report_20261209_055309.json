@@ -1,0 +1,154 @@
+{
+  "old_version_id": "v1-initial",
+  "new_version_id": "v2-20261209T055309729633Z",
+  "training_timestamp": "2026-12-09T05:53:09.745358+00:00",
+  "original_training_samples": 24,
+  "approved_feedback_samples_used": 3,
+  "combined_training_samples": 27,
+  "dataset_version": "processed-tickets-2a3c3c8098a0+approved-3",
+  "old_model_metrics": {
+    "accuracy": 0.75,
+    "macro_precision": 0.428571,
+    "macro_recall": 0.375,
+    "macro_f1": 0.375,
+    "test_samples": 8,
+    "labels": [
+      "Account",
+      "Billing",
+      "General",
+      "Technical"
+    ],
+    "per_class": {
+      "Account": {
+        "precision": 1.0,
+        "recall": 0.5,
+        "f1": 0.666667,
+        "support": 2
+      },
+      "Billing": {
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0,
+        "support": 1
+      },
+      "General": {
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0,
+        "support": 0
+      },
+      "Technical": {
+        "precision": 0.714286,
+        "recall": 1.0,
+        "f1": 0.833333,
+        "support": 5
+      }
+    },
+    "confusion_matrix": [
+      [
+        1,
+        0,
+        0,
+        1
+      ],
+      [
+        0,
+        0,
+        0,
+        1
+      ],
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        5
+      ]
+    ]
+  },
+  "new_model_metrics": {
+    "accuracy": 0.75,
+    "macro_precision": 0.428571,
+    "macro_recall": 0.375,
+    "macro_f1": 0.375,
+    "test_samples": 8,
+    "labels": [
+      "Account",
+      "Billing",
+      "General",
+      "Technical"
+    ],
+    "per_class": {
+      "Account": {
+        "precision": 1.0,
+        "recall": 0.5,
+        "f1": 0.666667,
+        "support": 2
+      },
+      "Billing": {
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0,
+        "support": 1
+      },
+      "General": {
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0,
+        "support": 0
+      },
+      "Technical": {
+        "precision": 0.714286,
+        "recall": 1.0,
+        "f1": 0.833333,
+        "support": 5
+      }
+    },
+    "confusion_matrix": [
+      [
+        1,
+        0,
+        0,
+        1
+      ],
+      [
+        0,
+        0,
+        0,
+        1
+      ],
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        5
+      ]
+    ]
+  },
+  "active_version_after_retraining": "v1-initial",
+  "artifact_path": "models/ticket_model_v2-20261209T055309729633Z.joblib",
+  "training_status": "success",
+  "approved_feedback_ticket_ids": [
+    "PRED-792262E16493",
+    "PRED-94AD7CCFE251",
+    "FB-0658157EAB53"
+  ],
+  "skipped_duplicate_feedback_samples": 0,
+  "skipped_holdout_feedback_samples": 0,
+  "original_dataset_samples": 32,
+  "holdout_samples": 8,
+  "random_state": 42,
+  "report_path": "C:\\Users\\trina\\OneDrive\\Desktop\\AIFullStackProject\\reports\\retraining_report_20261209_055309.json",
+  "training_architecture": "tfidf_logistic_regression"
+}

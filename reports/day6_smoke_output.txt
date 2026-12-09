@@ -1,0 +1,202 @@
+DAY 6 LIVE EVIDENCE
+============================================================
+1. Low-confidence predictions are captured automatically
+   200 | Technical | confidence=0.3368 | My invoice shows a duplicate charge for the annual plan
+   200 | Technical | confidence=0.4338 | The mobile app crashes whenever I open the settings screen
+   200 | Account   | confidence=0.3480 | I cannot reset my password because the email never arrives
+   200 | Technical | confidence=0.3575 | How do I download the user guide for the workspace
+   200 | Technical | confidence=0.4078 | The API gateway returns a timeout during checkout
+   queue records after predictions: 5
+
+2. User-flagged corrections
+   flag 1 -> 201, created=False, suggested=Billing
+   flag 2 -> 201, created=False, suggested=General
+
+3. Import a real corrected Day 5 feedback record
+   feedback timestamp: 2026-12-09T05:53:09.472940+00:00
+   import response: {"imported": 1, "skipped_duplicates": 0, "skipped_not_disputed": 0, "total_queue_records": 6}
+   queue records after import: 6
+
+4. Reviewer decisions
+   approve PRED-792262E16493 -> 200, status=approved
+   approve PRED-94AD7CCFE251 -> 200, status=approved
+   approve FB-0658157EAB53 -> 200, status=approved
+   reject PRED-0780976ADAC9 -> 200, status=rejected
+   defer PRED-B329957979A2 -> 200, status=deferred
+
+5. Review queue summary
+   total records: 6
+   by status: {"pending": 1, "approved": 3, "rejected": 1, "deferred": 1}
+   by source: {"low_confidence_prediction": 3, "user_flag": 2, "day5_feedback": 1}
+   approved with explicit corrected label: 3
+
+6. Controlled retraining
+   HTTP status: 200
+   old_version_id: v1-initial
+   new_version_id: v2-20261209T055309729633Z
+   training_timestamp: 2026-12-09T05:53:09.745358+00:00
+   original_training_samples: 24
+   approved_feedback_samples_used: 3
+   combined_training_samples: 27
+   dataset_version: processed-tickets-2a3c3c8098a0+approved-3
+   active_version_after_retraining: v1-initial
+   artifact_path: models/ticket_model_v2-20261209T055309729633Z.joblib
+   training_status: success
+   report_path: C:\Users\trina\OneDrive\Desktop\AIFullStackProject\reports\retraining_report_20261209_055309.json
+   old model metrics:
+{
+  "accuracy": 0.75,
+  "macro_precision": 0.428571,
+  "macro_recall": 0.375,
+  "macro_f1": 0.375,
+  "test_samples": 8,
+  "labels": [
+    "Account",
+    "Billing",
+    "General",
+    "Technical"
+  ],
+  "per_class": {
+    "Account": {
+      "precision": 1.0,
+      "recall": 0.5,
+      "f1": 0.666667,
+      "support": 2
+    },
+    "Billing": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 1
+    },
+    "General": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 0
+    },
+    "Technical": {
+      "precision": 0.714286,
+      "recall": 1.0,
+      "f1": 0.833333,
+      "support": 5
+    }
+  },
+  "confusion_matrix": [
+    [
+      1,
+      0,
+      0,
+      1
+    ],
+    [
+      0,
+      0,
+      0,
+      1
+    ],
+    [
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      5
+    ]
+  ]
+}
+   new model metrics:
+{
+  "accuracy": 0.75,
+  "macro_precision": 0.428571,
+  "macro_recall": 0.375,
+  "macro_f1": 0.375,
+  "test_samples": 8,
+  "labels": [
+    "Account",
+    "Billing",
+    "General",
+    "Technical"
+  ],
+  "per_class": {
+    "Account": {
+      "precision": 1.0,
+      "recall": 0.5,
+      "f1": 0.666667,
+      "support": 2
+    },
+    "Billing": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 1
+    },
+    "General": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 0
+    },
+    "Technical": {
+      "precision": 0.714286,
+      "recall": 1.0,
+      "f1": 0.833333,
+      "support": 5
+    }
+  },
+  "confusion_matrix": [
+    [
+      1,
+      0,
+      0,
+      1
+    ],
+    [
+      0,
+      0,
+      0,
+      1
+    ],
+    [
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      5
+    ]
+  ]
+}
+
+7. Model registry
+   HTTP status: 200
+   active version: v1-initial
+   v1-initial | active=True | artifact=models/model.joblib
+   v2-20261209T055309729633Z | active=False | artifact=models/ticket_model_v2-20261209T055309729633Z.joblib
+
+8. Saved evidence
+   registry versions: 2
+   new artifact exists: True
+   report exists: True
+
+9. Manual activation drill (temporary; restored to the original active version)
+   original active version: v1-initial
+   temporary active version: v2-20261209T055309729633Z
+   active artifact before: C:\Users\trina\OneDrive\Desktop\AIFullStackProject\models\model.joblib
+   active artifact during: C:\Users\trina\OneDrive\Desktop\AIFullStackProject\models\ticket_model_v2-20261209T055309729633Z.joblib
+   active artifact restored: C:\Users\trina\OneDrive\Desktop\AIFullStackProject\models\model.joblib
+   prediction before (v1-initial): Technical (0.336805)
+   prediction during (v2-20261209T055309729633Z): Billing (0.489761)
+   prediction restored (v1-initial): Technical (0.336805)
+   registry active during drill: v2-20261209T055309729633Z
+   registry active after restore: v1-initial
+   prediction changed during drill: True
+   prediction returned to baseline: True

@@ -1,0 +1,80 @@
+[
+  {
+    "ticket_id": "PRED-792262E16493",
+    "text": "My invoice shows a duplicate charge for the annual plan",
+    "predicted_category": "Technical",
+    "confidence": 0.33680483111138454,
+    "source": "user_flag",
+    "suggested_label": "Billing",
+    "status": "approved",
+    "reviewer": "demo-reviewer",
+    "review_comment": "Verified correction for local demo evidence.",
+    "created_at": "2026-12-09T05:53:09.332630+00:00",
+    "reviewed_at": "2026-12-09T05:53:09.501569+00:00"
+  },
+  {
+    "ticket_id": "PRED-0780976ADAC9",
+    "text": "The mobile app crashes whenever I open the settings screen",
+    "predicted_category": "Technical",
+    "confidence": 0.43378843666933947,
+    "source": "low_confidence_prediction",
+    "suggested_label": null,
+    "status": "rejected",
+    "reviewer": "demo-reviewer",
+    "review_comment": "Duplicate of an existing technical ticket.",
+    "created_at": "2026-12-09T05:53:09.356266+00:00",
+    "reviewed_at": "2026-12-09T05:53:09.549798+00:00"
+  },
+  {
+    "ticket_id": "PRED-67DD3D7FBB3C",
+    "text": "I cannot reset my password because the email never arrives",
+    "predicted_category": "Account",
+    "confidence": 0.3480473039508194,
+    "source": "low_confidence_prediction",
+    "suggested_label": null,
+    "status": "pending",
+    "reviewer": null,
+    "review_comment": null,
+    "created_at": "2026-12-09T05:53:09.382476+00:00",
+    "reviewed_at": null
+  },
+  {
+    "ticket_id": "PRED-94AD7CCFE251",
+    "text": "How do I download the user guide for the workspace",
+    "predicted_category": "Technical",
+    "confidence": 0.3575321071346252,
+    "source": "user_flag",
+    "suggested_label": "General",
+    "status": "approved",
+    "reviewer": "demo-reviewer",
+    "review_comment": "Verified correction for local demo evidence.",
+    "created_at": "2026-12-09T05:53:09.405523+00:00",
+    "reviewed_at": "2026-12-09T05:53:09.518953+00:00"
+  },
+  {
+    "ticket_id": "PRED-B329957979A2",
+    "text": "The API gateway returns a timeout during checkout",
+    "predicted_category": "Technical",
+    "confidence": 0.40783264181305057,
+    "source": "low_confidence_prediction",
+    "suggested_label": null,
+    "status": "deferred",
+    "reviewer": "demo-reviewer",
+    "review_comment": "Waiting for the customer to confirm the endpoint.",
+    "created_at": "2026-12-09T05:53:09.429078+00:00",
+    "reviewed_at": "2026-12-09T05:53:09.565826+00:00"
+  },
+  {
+    "ticket_id": "FB-0658157EAB53",
+    "text": "The SSO integration stopped syncing user accounts",
+    "predicted_category": "Technical",
+    "confidence": 0.55,
+    "source": "day5_feedback",
+    "suggested_label": "Account",
+    "status": "approved",
+    "reviewer": "demo-reviewer",
+    "review_comment": "Verified correction for local demo evidence.",
+    "created_at": "2026-12-09T05:53:09.484579+00:00",
+    "reviewed_at": "2026-12-09T05:53:09.534004+00:00"
+  }
+]

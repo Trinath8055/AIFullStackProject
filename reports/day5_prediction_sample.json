@@ -1,0 +1,30 @@
+{
+  "predicted_category": "Billing",
+  "confidence": 0.3335866247775961,
+  "class_probabilities": {
+    "Account": 0.21996017201463272,
+    "Billing": 0.3335866247775961,
+    "General": 0.12527234890867656,
+    "Technical": 0.3211808542990946
+  },
+  "manual_review": true,
+  "review_required": true,
+  "top_features": [
+    {
+      "token": "total",
+      "importance": 0.162811
+    },
+    {
+      "token": "invoice",
+      "importance": 0.14519
+    },
+    {
+      "token": "incorrect",
+      "importance": 0.096159
+    },
+    {
+      "token": "total incorrect",
+      "importance": 0.096159
+    }
+  ]
+}

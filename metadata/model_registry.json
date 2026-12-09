@@ -1,0 +1,44 @@
+{
+  "active_version_id": "v1-initial",
+  "versions": [
+    {
+      "version_id": "v1-initial",
+      "training_time": "2026-12-07T08:14:34.508464+00:00",
+      "dataset_version": "processed-tickets-2a3c3c8098a0",
+      "metrics_summary": {
+        "accuracy": 0.75,
+        "macro_f1": 0.375,
+        "test_samples": 8,
+        "labels": [
+          "Account",
+          "Billing",
+          "General",
+          "Technical"
+        ],
+        "source": "reports/metrics_latest.json"
+      },
+      "artifact_path": "models/model.joblib",
+      "active": true
+    },
+    {
+      "version_id": "v2-20261209T055309729633Z",
+      "training_time": "2026-12-09T05:53:09.745358+00:00",
+      "dataset_version": "processed-tickets-2a3c3c8098a0+approved-3",
+      "metrics_summary": {
+        "accuracy": 0.75,
+        "macro_precision": 0.428571,
+        "macro_recall": 0.375,
+        "macro_f1": 0.375,
+        "test_samples": 8,
+        "labels": [
+          "Account",
+          "Billing",
+          "General",
+          "Technical"
+        ]
+      },
+      "artifact_path": "models/ticket_model_v2-20261209T055309729633Z.joblib",
+      "active": false
+    }
+  ]
+}

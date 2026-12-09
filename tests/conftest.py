@@ -1,10 +1,14 @@
-"""Shared fixtures for Day 3 training and prediction tests."""
+"""Shared fixtures for Day 3-6 training, prediction, and review tests."""
 
 from pathlib import Path
 
 import pandas as pd
 import pytest
 
+import feedback_log
+import model_registry
+import retraining
+import review_queue
 import train_model as training
 
 TRAINING_ROWS: list[dict[str, str]] = [
@@ -48,6 +52,35 @@ def make_training_dataframe() -> pd.DataFrame:
 def training_dataframe() -> pd.DataFrame:
     """A fresh copy of the synthetic training data."""
     return make_training_dataframe()
+
+
+@pytest.fixture(autouse=True)
+def isolate_day6_default_storage(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Keep Day 6 queue, registry, feedback, and report writes out of the project.
+
+    Existing Day 1-5 tests do not know about Day 6, but a low-confidence
+    prediction now writes a queue record. This fixture gives every test its own
+    temporary queue, registry, feedback log, model directory, and report
+    directory so regression runs never change real evidence.
+    """
+    monkeypatch.setattr(
+        review_queue, "QUEUE_PATH", tmp_path / "review_queue.json"
+    )
+    monkeypatch.setattr(
+        model_registry, "REGISTRY_PATH", tmp_path / "model_registry.json"
+    )
+    monkeypatch.setattr(
+        feedback_log, "FEEDBACK_LOG_PATH", tmp_path / "feedback.jsonl"
+    )
+    monkeypatch.setattr(retraining, "QUEUE_PATH", tmp_path / "review_queue.json")
+    monkeypatch.setattr(
+        retraining, "REGISTRY_PATH", tmp_path / "model_registry.json"
+    )
+    monkeypatch.setattr(retraining, "MODELS_DIR", tmp_path / "models")
+    monkeypatch.setattr(retraining, "REPORTS_DIR", tmp_path / "reports")
 
 
 @pytest.fixture(scope="module")

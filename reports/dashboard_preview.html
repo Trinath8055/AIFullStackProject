@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VJ Assist AI – Error Analysis Dashboard</title>
+  <style>
+    :root {
+      --ink: #132238;
+      --muted: #5d6b7c;
+      --line: #d9e1ea;
+      --brand: #123c69;
+      --brand-soft: #e8f0f8;
+      --ok-bg: #e7f6ec;
+      --ok-ink: #17663a;
+      --bad-bg: #fdecec;
+      --bad-ink: #9b1c1c;
+      --warn-bg: #fff7e6;
+      --warn-ink: #8a5a00;
+      --bg: #f4f7fb;
+      --card: #ffffff;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: "Segoe UI", system-ui, -apple-system, Arial, sans-serif;
+      line-height: 1.5;
+    }
+    .page { max-width: 1180px; margin: 0 auto; padding: 0 20px 48px; }
+    header {
+      background: linear-gradient(135deg, #123c69, #1f6aa5);
+      color: #fff;
+      margin-bottom: 28px;
+      padding: 34px 0 30px;
+    }
+    header .page { padding-bottom: 0; }
+    .eyebrow {
+      margin: 0 0 6px;
+      font-size: .78rem;
+      letter-spacing: .12em;
+      text-transform: uppercase;
+      opacity: .82;
+    }
+    h1 { margin: 0; font-size: clamp(1.7rem, 3vw, 2.4rem); }
+    header p { margin: 8px 0 0; max-width: 780px; opacity: .9; }
+    h2 {
+      margin: 34px 0 12px;
+      font-size: 1.25rem;
+      border-left: 4px solid #1f6aa5;
+      padding-left: 10px;
+    }
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+      gap: 14px;
+      margin-top: 20px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 16px;
+      box-shadow: 0 1px 2px rgba(16, 37, 61, .05);
+    }
+    .card-label {
+      margin: 0;
+      color: var(--muted);
+      font-size: .78rem;
+      font-weight: 700;
+      letter-spacing: .04em;
+      text-transform: uppercase;
+    }
+    .card-value { margin: 6px 0 2px; font-size: 1.7rem; font-weight: 700; }
+    .card-note { margin: 0; color: var(--muted); font-size: .82rem; }
+    .meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 22px;
+      margin: 14px 0 0;
+      color: var(--muted);
+      font-size: .9rem;
+    }
+    .table-wrap {
+      overflow-x: auto;
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      box-shadow: 0 1px 2px rgba(16, 37, 61, .05);
+    }
+    table { width: 100%; border-collapse: collapse; min-width: 640px; }
+    caption {
+      caption-side: top;
+      text-align: left;
+      padding: 12px 16px 8px;
+      color: var(--muted);
+      font-size: .86rem;
+    }
+    th, td {
+      padding: 10px 16px;
+      border-top: 1px solid var(--line);
+      text-align: left;
+      vertical-align: top;
+    }
+    th {
+      background: var(--brand-soft);
+      color: var(--brand);
+      font-size: .78rem;
+      letter-spacing: .04em;
+      text-transform: uppercase;
+    }
+    tbody tr:hover { background: #f9fbfd; }
+    .num { text-align: right; white-space: nowrap; }
+    .arrow { color: var(--muted); text-align: center; width: 36px; }
+    .ticket { min-width: 260px; max-width: 420px; word-break: break-word; }
+    .notes { min-width: 180px; max-width: 300px; white-space: pre-wrap; word-break: break-word; }
+    .nowrap { white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .muted, .small { color: var(--muted); }
+    .small { font-size: .8rem; }
+    .zero-support td { color: var(--muted); }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: .75rem;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    .badge-correct { background: var(--ok-bg); color: var(--ok-ink); }
+    .badge-incorrect { background: var(--bad-bg); color: var(--bad-ink); }
+    .empty, .alert {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 16px;
+    }
+    .empty { color: var(--muted); }
+    .alert-error { background: var(--bad-bg); border-color: #f2c7c7; color: var(--bad-ink); }
+    .alert-warning { background: var(--warn-bg); border-color: #f0d9a8; color: var(--warn-ink); }
+    code {
+      background: #eef3f8;
+      border: 1px solid #dce5ee;
+      border-radius: 4px;
+      padding: 1px 5px;
+      font-size: .86em;
+    }
+    footer {
+      margin-top: 38px;
+      padding-top: 16px;
+      border-top: 1px solid var(--line);
+      color: var(--muted);
+      font-size: .82rem;
+    }
+    @media (max-width: 640px) {
+      .page { padding-left: 14px; padding-right: 14px; }
+      th, td { padding: 9px 10px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="page">
+      <p class="eyebrow">Day 5 · Explainable inference</p>
+      <h1>VJ Assist AI</h1>
+      <p>Error Analysis Dashboard — validation quality, common mistakes, low-confidence cases, and recent reviewer feedback.</p>
+    </div>
+  </header>
+
+  <main class="page">
+    <div class="meta"><span><strong>Model:</strong> tfidf_logistic_regression</span><span><strong>Validation source:</strong> deterministic 25% held-out test split of data/processed_tickets.csv (random_state=42); never part of model training</span></div>
+    <section class="cards" aria-label="Summary metrics"><article class="card"><p class="card-label">Validation samples</p><p class="card-value">8</p><p class="card-note">Held-out rows evaluated</p></article><article class="card"><p class="card-label">Overall accuracy</p><p class="card-value">75.00%</p><p class="card-note">Correct / total</p></article><article class="card"><p class="card-label">Correct predictions</p><p class="card-value">6</p><p class="card-note">Matched the expected label</p></article><article class="card"><p class="card-label">Incorrect predictions</p><p class="card-value">2</p><p class="card-note">Actual / predicted mismatch</p></article><article class="card"><p class="card-label">Low-confidence cases</p><p class="card-value">8</p><p class="card-note">Flagged for manual review</p></article><article class="card"><p class="card-label">Review threshold</p><p class="card-value">60.00%</p><p class="card-note">Shared by API and analysis</p></article></section>
+
+    <h2>Class-wise performance</h2>
+    
+    <div class="table-wrap">
+      <table>
+        <caption>Accuracy for each target category in the held-out split.</caption>
+        <thead><tr><th scope="col">Category</th><th scope="col" class="num">Samples</th><th scope="col" class="num">Correct</th><th scope="col" class="num">Accuracy</th></tr></thead>
+        <tbody><tr><td>Account</td><td class="num">2</td><td class="num">1</td><td class="num">50.00%</td></tr><tr><td>Billing</td><td class="num">1</td><td class="num">0</td><td class="num">0.00%</td></tr><tr class="zero-support"><td>General</td><td class="num">0</td><td class="num">0</td><td class="num"><span class="muted">N/A <span class="small">(0 samples)</span></span></td></tr><tr><td>Technical</td><td class="num">5</td><td class="num">5</td><td class="num">100.00%</td></tr></tbody>
+      </table>
+    </div>
+    
+
+    <h2>Common misclassifications</h2>
+    
+    <div class="table-wrap">
+      <table>
+        <caption>Actual label vs. predicted label, ordered by frequency.</caption>
+        <thead><tr><th scope="col">Actual</th><th scope="col"></th><th scope="col">Predicted</th><th scope="col" class="num">Count</th></tr></thead>
+        <tbody><tr><td>Account</td><td class="arrow">→</td><td>Technical</td><td class="num">1</td></tr><tr><td>Billing</td><td class="arrow">→</td><td>Technical</td><td class="num">1</td></tr></tbody>
+      </table>
+    </div>
+    
+
+    <h2>Low-confidence examples</h2>
+    
+    <div class="table-wrap">
+      <table>
+        <caption>Most uncertain held-out examples, lowest confidence first.</caption>
+        <thead><tr><th scope="col">Ticket text</th><th scope="col">Actual</th><th scope="col">Predicted</th><th scope="col" class="num">Confidence</th><th scope="col">Result</th></tr></thead>
+        <tbody><tr><td class="ticket">invoice export times out exporting more than 200 invoices to pdf hangs and then returns a 500 error</td><td>Billing</td><td>Technical</td><td class="num">37.44%</td><td><span class="badge badge-incorrect">Incorrect</span></td></tr><tr><td class="ticket">customer search misses accents crm search returns no results for names with accented characters</td><td>Technical</td><td>Technical</td><td class="num">38.55%</td><td><span class="badge badge-correct">Correct</span></td></tr><tr><td class="ticket">password reset link expired the password reset email contains an expired link when requested from the employee portal</td><td>Account</td><td>Account</td><td class="num">38.68%</td><td><span class="badge badge-correct">Correct</span></td></tr><tr><td class="ticket">webhook retry stops payment webhooks stop after three attempts and no dead letter event is recorded please investigate asap</td><td>Technical</td><td>Technical</td><td class="num">38.92%</td><td><span class="badge badge-correct">Correct</span></td></tr><tr><td class="ticket">staging returns 502 the staging environment returns 502 responses after the latest rollback</td><td>Technical</td><td>Technical</td><td class="num">38.92%</td><td><span class="badge badge-correct">Correct</span></td></tr><tr><td class="ticket">api keys cannot read reports service account api keys receive 403 responses from reporting endpoints</td><td>Account</td><td>Technical</td><td class="num">39.21%</td><td><span class="badge badge-incorrect">Incorrect</span></td></tr><tr><td class="ticket">deployment image build fails the cloud deployment console build failed at the image step with no space left on device</td><td>Technical</td><td>Technical</td><td class="num">41.90%</td><td><span class="badge badge-correct">Correct</span></td></tr><tr><td class="ticket">duplicate stock after sync warehouse stock rows are duplicated after the nightly integration run</td><td>Technical</td><td>Technical</td><td class="num">44.44%</td><td><span class="badge badge-correct">Correct</span></td></tr></tbody>
+      </table>
+    </div>
+    
+
+    <h2>Recent reviewer feedback</h2>
+    
+    <div class="table-wrap">
+      <table>
+        <caption>Newest records first. This view is for local reviewers only.</caption>
+        <thead><tr><th scope="col">Timestamp (UTC)</th><th scope="col">Ticket text</th><th scope="col">Predicted</th><th scope="col">Corrected</th><th scope="col" class="num">Confidence</th><th scope="col">Reviewer notes</th></tr></thead>
+        <tbody><tr><td class="nowrap">2026-12-09T05:53:09.472940+00:00</td><td class="ticket">The SSO integration stopped syncing user accounts</td><td>Technical</td><td>Account</td><td class="num">55.00%</td><td class="notes">Account provisioning issue, not an integration failure.</td></tr></tbody>
+      </table>
+    </div>
+    
+
+    <footer>
+      Generated at 2026-12-09 06:07:34 UTC. Local reviewer view only; do not expose
+      this page publicly. Ticket text and reviewer notes are HTML-escaped before
+      rendering.
+    </footer>
+  </main>
+</body>
+</html>

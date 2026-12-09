@@ -1,0 +1,87 @@
+{
+  "run_id": "day4-20261207T080926631834Z",
+  "timestamp_utc": "2026-12-07T08:09:26.631834+00:00",
+  "model": "tfidf_logistic_regression",
+  "dataset": "data/processed_tickets.csv",
+  "accuracy": 0.75,
+  "macro_f1": 0.375,
+  "train_rows": 24,
+  "test_rows": 8,
+  "random_state": 42,
+  "test_size": 0.25,
+  "singleton_classes": [
+    "General"
+  ],
+  "labels": [
+    "Account",
+    "Billing",
+    "General",
+    "Technical"
+  ],
+  "confusion_matrix": [
+    [
+      1,
+      0,
+      0,
+      1
+    ],
+    [
+      0,
+      0,
+      0,
+      1
+    ],
+    [
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      5
+    ]
+  ],
+  "classification_report": {
+    "Account": {
+      "precision": 1.0,
+      "recall": 0.5,
+      "f1-score": 0.6666666666666666,
+      "support": 2.0
+    },
+    "Billing": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1-score": 0.0,
+      "support": 1.0
+    },
+    "General": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1-score": 0.0,
+      "support": 0.0
+    },
+    "Technical": {
+      "precision": 0.7142857142857143,
+      "recall": 1.0,
+      "f1-score": 0.8333333333333334,
+      "support": 5.0
+    },
+    "accuracy": 0.75,
+    "macro avg": {
+      "precision": 0.4285714285714286,
+      "recall": 0.375,
+      "f1-score": 0.375,
+      "support": 8.0
+    },
+    "weighted avg": {
+      "precision": 0.6964285714285714,
+      "recall": 0.75,
+      "f1-score": 0.6875,
+      "support": 8.0
+    }
+  },
+  "manual_review_threshold": 0.6
+}

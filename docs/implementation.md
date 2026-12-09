@@ -1,13 +1,14 @@
 # Implementation Guide
 
-This document describes how the VJ Assist AI Day 1, Day 2, Day 3, and Day 4
-features are implemented. The original specifications are preserved in
+This document describes how the VJ Assist AI Day 1 through Day 6 features are
+implemented. The original specifications are preserved in
 [`requirements/`](../requirements/).
 
 ## 1. Architecture at a glance
 
 VJ Assist AI is a single FastAPI application. Day 1 ticket access, Day 2
-preview, Day 3 Naive Bayes prediction, and Day 4 Logistic Regression prediction
+preview, Day 3 Naive Bayes prediction, Day 4 Logistic Regression prediction,
+Day 5 explanations/feedback/analysis, and Day 6 review/versioning/retraining
 live in the same `app/` package and are served by the same entry point,
 `app.main:app`.
 
@@ -24,6 +25,15 @@ FastAPI app (app/main.py)
   |-- GET /t/preview        --- read data/processed_tickets.csv per request
   |-- POST /predict         --- models/predict.py -> artifacts/*.pkl
   |-- POST /predict/logistic --- models/pipeline_predict.py -> models/model.joblib
+  |                              + coefficient contributions + review flag
+  |-- POST /feedback        --- feedback_log.py -> logs/feedback.jsonl
+  |-- GET /analysis/summary --- analysis/validation_analysis.py -> held-out split
+  |-- GET /dashboard        --- dashboard.py (escaped HTML)
+  |-- GET /review-queue     --- review_queue.py -> data/review_queue/review_queue.json
+  |-- POST /review-queue/... --- reviewer approve/reject/defer actions
+  |-- GET /models/versions  --- model_registry.py -> metadata/model_registry.json
+  |-- POST /models/retrain  --- retraining.py -> new artifact + report
+  |-- POST /models/activate --- validated active-version switch
   |
   +-- preprocess.py (offline CLI)
   |     data/raw_tickets.csv -> data/processed_tickets.csv
@@ -84,15 +94,31 @@ returns `503`; if inference raises an unexpected exception it returns `500`.
 
 ### Day 4 prediction requests
 
-`POST /predict/logistic` uses the same request and response models but calls
+`POST /predict/logistic` uses the same request model but returns the Day 5
+explanation fields as well. It calls
 `models.pipeline_predict.predict_ticket_category_pipeline()`. That function
 normalizes the text, loads the cached `models/model.joblib` pipeline, and runs
-`predict()` plus `predict_proba()` on the raw text. The pipeline applies the
-same TF-IDF transformation that was fitted during training.
+`predict()` plus `predict_proba()`. It then computes per-token contributions
+for the predicted class and applies the shared review threshold.
 
 The Day 4 route is separate from `/predict` so the Day 3 contract remains
 stable. Missing `model.joblib` returns `503` with a reminder to run `train.py`;
 blank or punctuation-only text returns `422`; unexpected failures return `500`.
+
+### Day 5 feedback, analysis, and dashboard requests
+
+- `POST /feedback` validates the request with `FeedbackRequest`, then calls
+  `feedback_log.append_feedback()`. The store creates `logs/`, appends one JSON
+  object line, and never rewrites earlier records. Validation errors return
+  `422`; storage errors return `500` without exposing the path.
+- `GET /analysis/summary` loads the deterministic held-out split,
+  `models/model.joblib`, and runs batch predictions. It compares predictions
+  with actual labels, then returns class-wise accuracy, misclassification
+  pairs, low-confidence examples, and the shared threshold. Missing data or
+  model returns `503`.
+- `GET /dashboard` calls the same analysis function and reads the most recent
+  feedback records. If either source is unavailable, it still renders an HTML
+  page with an explanatory message. Every dynamic value is escaped.
 
 ### Error mapping
 
@@ -107,7 +133,11 @@ blank or punctuation-only text returns `422`; unexpected failures return `500`.
 | Prediction text blank or malformed | `422` |
 | Day 3 prediction artifacts missing | `503` with a reminder to run `train_model.py` |
 | Day 4 `models/model.joblib` missing | `503` with a reminder to run `train.py` |
-| Unexpected prediction failure | `500` with a generic message |
+| Invalid feedback confidence, label, or ticket text | `422` |
+| Feedback storage cannot be written | `500` with a generic message |
+| Validation data or model unavailable | `503` from `/analysis/summary` |
+| Dashboard analysis unavailable | `200` HTML with an explanatory message |
+| Unexpected prediction or analysis failure | `500` with a generic message |
 
 ## 3. Day 1: ticket access API
 
@@ -417,7 +447,7 @@ validates that every probability is in `[0, 1]` and that the probabilities sum
 to 1. Confidence is the predicted class probability; for Naive Bayes it is a
 confidence-like score, not a calibrated probability.
 
-### Actual sample results
+### Actual results on illustrative inputs
 
 `sample_requests.json` contains five fictional messages. `TestClient` results
 with the saved artifacts:
@@ -563,6 +593,8 @@ The saved object is the complete fitted pipeline. It contains:
 - runs `predict()` and `predict_proba()`;
 - maps probabilities to `classifier.classes_`;
 - validates probability ranges and the sum-to-one rule;
+- sets `manual_review` and `review_required` to `true` when confidence is
+  below the shared review threshold;
 - distinguishes a missing file from an inference failure.
 
 ### API contract
@@ -588,20 +620,35 @@ Response:
 }
 ```
 
-The response shape is identical to Day 3. The Day 4 probabilities are lower and
+The Day 4 response keeps the Day 3 fields; the Day 3 `/predict` contract is
+unchanged. Day 5 extends the logistic response with `manual_review`,
+`review_required`, and `top_features`. The Day 4 probabilities are lower and
 less extreme because Logistic Regression with balanced class weights is less
 confident than the Day 3 Naive Bayes baseline. Neither model is calibrated on
 32 tickets.
 
-### Day 4 sample results
+### Day 4 results on illustrative inputs
 
-| Scenario | Predicted | Confidence |
-| --- | --- | --- |
-| Billing | `Billing` | 0.4309 |
-| Technical | `Technical` | 0.4358 |
-| Account | `Account` | 0.3508 |
-| General | `General` | 0.4523 |
-| Technical | `Technical` | 0.4362 |
+Day 4 returned only the three prediction fields. Applying the later Day 5
+review rule to the saved confidences gives:
+
+| Scenario | Predicted | Confidence | Below 0.60 threshold |
+| --- | --- | --- | --- |
+| Billing | `Billing` | 0.4309 | `true` |
+| Technical | `Technical` | 0.4358 | `true` |
+| Account | `Account` | 0.3508 | `true` |
+| General | `General` | 0.4523 | `true` |
+| Technical | `Technical` | 0.4362 | `true` |
+
+All five samples fall below the 0.60 threshold and would be flagged for review.
+
+### Reports and experiment tracking
+
+`train.py` writes `reports/metrics_latest.json`, `reports/confusion_matrix.csv`,
+and an append-only `reports/experiments.json` on every run. The experiment
+history preserves all previous records and rejects duplicate run IDs.
+`compare_runs.py` reads that history and ranks runs by held-out macro F1; it
+requires at least two recorded runs.
 
 ### Error behavior
 
@@ -612,11 +659,191 @@ confident than the Day 3 Naive Bayes baseline. Neither model is calibrated on
 | Unexpected inference exception | `500` with a generic message |
 | Successful prediction | `200` |
 
-## 9. Verification
+## 9. Day 5: explainability, feedback, and validation analysis
+
+### Saved artifact inspection
+
+Before adding explanation logic, `models/model.joblib` was inspected directly.
+It is a single complete `sklearn.pipeline.Pipeline`, not separate vectorizer and
+classifier files:
+
+```text
+artifact_type:       sklearn.pipeline.Pipeline
+steps:               tfidf, classifier
+vectorizer:          TfidfVectorizer
+classifier:          LogisticRegression
+classes:             Account, Billing, General, Technical
+coefficient shape:   (4, 417)
+vocabulary size:     417
+```
+
+Actual evidence is saved in `reports/day5_model_structure.json`, and
+`tests/test_prediction_explanation.py::test_saved_artifact_is_a_complete_pipeline`
+guards the structure. The explanation code therefore loads the cached pipeline
+and accesses its named steps directly.
+
+### Explanation algorithm
+
+The saved pipeline is not modified. For one ticket message,
+`models.pipeline_predict._top_feature_contributions()`:
+
+1. Transforms the normalized text with the fitted TF-IDF vectorizer.
+2. Selects the coefficient row for the predicted class from
+   `classifier.classes_`.
+3. Handles the binary case by negating the single row for `classes_[0]`.
+4. Multiplies each active TF-IDF value by its coefficient.
+5. Keeps positive contributions, sorts them descending, and returns up to five
+   real vocabulary tokens.
+
+Zero-valued and out-of-vocabulary features are ignored. Negative and
+non-finite contributions are calculated but excluded from the positive
+explanation list. If no positive contribution exists, the API returns an empty
+list instead of inventing a token. This is a local explanation for one
+prediction, not global feature importance and not a causal explanation. The
+intercept is constant for the predicted class and does not affect the ranking.
+Multiclass row order, binary negation, and non-positive or non-finite filtering
+are covered by dedicated tests.
+
+### Shared review threshold
+
+`config.py` owns `REVIEW_THRESHOLD` (default `0.60`). It can be overridden by
+`VJ_REVIEW_THRESHOLD` at process startup. `validate_review_threshold()` rejects
+booleans, non-numeric values, `NaN`, infinity, and values outside `[0, 1]`.
+Both `models.pipeline_predict.requires_review()` and
+`analysis.validation_analysis.summarize_predictions()` read the same setting.
+The dashboard does not define another threshold: it renders the
+`review_threshold` returned by the shared analysis function.
+
+### Feedback storage
+
+`feedback_log.py` appends one JSON object per line to `logs/feedback.jsonl`:
+
+- The parent directory is created automatically.
+- `ticket_text`, `predicted_label`, and `confidence` are required.
+- `corrected_label` and `reviewer_notes` are optional and stored separately
+  from the original `predicted_label`.
+- Labels are normalized case-insensitively to the four canonical classes;
+  unsupported labels and non-string values are rejected.
+- Confidence must be finite and inside `[0, 1]`.
+- The timestamp is generated in UTC with `datetime.now(timezone.utc).isoformat()`.
+- Reads treat a missing or empty file as an empty log, skip blank lines, and
+  report malformed JSON with a line number.
+- Writes are append-only; existing lines are never rewritten. Tests verify this
+  at the byte level and isolate every write under `tmp_path`.
+
+JSON Lines avoids CSV quoting problems for notes containing commas, quotes, or
+newlines. `logs/` is gitignored because feedback is runtime data.
+
+### Validation analysis
+
+`analysis/validation_analysis.py` loads
+`data/processed_tickets.csv`, applies the same Day 3 preparation and
+deterministic 75/25 split, and evaluates only the held-out 25% (8 rows). These
+rows are not part of model training. No separate validation file exists in the
+project, and Day 5 did not create a new split. Actual evidence is saved in
+`reports/day5_validation_source.json`; the train and test indices are disjoint.
+The module computes:
+
+- overall accuracy and correct/incorrect counts;
+- class-wise totals, correct counts, and accuracy;
+- common actual-to-predicted misclassification pairs;
+- low-confidence count and examples.
+
+A class with zero validation samples gets `"accuracy": null`, which is distinct
+from a measured `0.0`. `General` is a singleton held in training, so its
+validation count is zero.
+
+Actual results: 8 validation rows, 6 correct, 2 incorrect, overall accuracy
+`0.7500`, low-confidence count `8`, threshold `0.60`. Class-wise:
+Account `1/2`, Billing `0/1`, General `0/0` (N/A), Technical `5/5`.
+Misclassification pairs: Account→Technical and Billing→Technical, one each.
+The same summary can be printed with
+`python analysis/validation_analysis.py`; actual CLI output is saved in
+`reports/day5_analysis_cli_output.json`.
+
+### Dashboard security
+
+`dashboard.py` builds the entire page with an internal `<style>` block and no
+JavaScript. Every dynamic value passes through `html.escape(..., quote=True)`,
+including ticket text, reviewer notes, labels, and error messages. Empty
+feedback and unavailable analysis each render a clear message. The response is
+`HTMLResponse` with `Cache-Control: no-store`. Tests cover ticket-text and note
+injection plus an escaped analysis error message.
+
+### Result provenance
+
+The ticket messages in `sample_requests.json` and the examples in the docs are
+illustrative fictional inputs. The labels, probabilities, explanations,
+metrics, and HTML in `reports/` are actual outputs from the saved local models,
+captured through `TestClient`; they are not hand-written expected values. They
+remain results from a small demonstration dataset, not production benchmarks.
+
+## 10. Day 6: human review, versioning, and controlled retraining
+
+### Review queue
+
+`review_queue.py` stores one JSON list at
+`data/review_queue/review_queue.json`. A missing or empty file is an empty
+queue. Every write validates all records and atomically replaces the file. The
+required fields are `ticket_id`, `text`, `predicted_category`, `confidence`,
+`source`, `suggested_label`, `status`, `reviewer`, `review_comment`,
+`created_at`, and `reviewed_at`.
+
+New records start `pending`. Duplicate prevention is based on normalized ticket
+text, so the same message cannot enter twice from prediction, a user flag, and
+feedback import. Allowed transitions are pending to approved/rejected/deferred
+and deferred to approved/rejected; approved and rejected are terminal.
+
+`POST /predict/logistic` silently calls the queue when confidence is below
+`config.REVIEW_QUEUE_THRESHOLD` (default `0.65`). This is separate from the Day 5
+`REVIEW_THRESHOLD` (`0.60`). Queue failures never change the prediction
+response.
+
+Reviewer actions require a non-blank name, accept an optional comment, and
+accept an optional corrected label from the four supported categories. The
+timestamp is generated server-side. `POST /feedback` mirrors corrected or
+low-confidence Day 5 feedback into the queue as pending; the feedback JSONL is
+never modified and no record is approved automatically.
+
+### Model registry
+
+`model_registry.py` stores versions in `metadata/model_registry.json`. The
+existing `models/model.joblib` is registered once as `v1-initial`. Each
+successful retrain creates `models/ticket_model_<version>.joblib` and registers
+a new inactive version. Artifacts are never overwritten. The active version is
+tracked by `active_version_id` plus per-version `active` flags, and the loader
+rejects inconsistent registries.
+
+Activation loads and validates the selected artifact before changing the
+pointer. The API then clears the `models.pipeline_predict` cache so new
+predictions use the new artifact without a restart. A missing or invalid
+artifact leaves the previous version active.
+
+### Controlled retraining
+
+`retraining.py` loads `data/processed_tickets.csv`, recreates the deterministic
+Day 4 split (`random_state=42`, 24 train / 8 holdout), and adds only approved
+queue records that have an explicit human corrected label. Pending, rejected,
+deferred, approved-without-label, duplicate, and holdout texts are skipped.
+The predicted category is never used as the corrected label.
+
+The new pipeline is evaluated on the same 8-row holdout as the active pipeline.
+The report includes accuracy, macro precision, macro recall, macro F1,
+per-class metrics, confusion matrices, sample counts, dataset version, artifact
+path, active version after the run, and skipped feedback counts. It is written
+to `reports/retraining_report_YYYYMMDD_HHMMSS.json`.
+
+On failure, the registry is restored, any partial artifact is deleted, and the
+active model is preserved. A successful retrain is registered inactive; no
+automatic activation occurs.
+
+
+
+## 11. Verification
 
 ### Automated tests
 
-The suite contains 66 tests:
+The suite contains 225 tests:
 
 | File | Tests | Coverage |
 | --- | --- | --- |
@@ -625,7 +852,17 @@ The suite contains 66 tests:
 | `tests/test_preview_api.py` | 5 | Preview limit/fields, alias, 404, header-only, invalid schema |
 | `tests/test_training.py` | 12 | Mapping, validation, split, artifacts, reload, failure paths |
 | `tests/test_predict_api.py` | 13 | Samples, probabilities, 422/503/500, Day 1/2 regressions |
-| `tests/test_pipeline_predict_api.py` | 14 | Day 4 samples, probabilities, 422/503/500, Day 3 regression, OpenAPI |
+| `tests/test_pipeline_predict_api.py` | 22 | Day 4 samples, probabilities, Day 5 review/explanation additions, cache refresh, 422/503/500, Day 3 regression, OpenAPI |
+| `tests/test_reports.py` | 8 | Metrics JSON, confusion CSV, append-only history, duplicate IDs |
+| `tests/test_compare_runs.py` | 7 | Ranking by macro F1, table/delta, numeric-string and non-finite handling, CLI success and error paths |
+| `tests/test_prediction_explanation.py` | 29 | Artifact structure, coefficient math, class order, binary/multiclass case, non-positive or non-finite filtering, OOV, top-N, threshold |
+| `tests/test_feedback.py` | 35 | Create/append, append-only bytes, optional fields, invalid types, empty file, corruption, storage failure |
+| `tests/test_analysis.py` | 12 | Class metrics, zero-support N/A, pairs, low-confidence limits, held-out provenance, missing data/model |
+| `tests/test_dashboard.py` | 9 | HTML sections, empty state, newest-first feedback, escaping, threshold display, non-finite formatting, read errors |
+| `tests/test_review_queue.py` | 17 | Queue files, auto-enqueue, dedupe, flags, actions, transitions, eligibility, feedback import, summary |
+| `tests/test_model_registry.py` | 10 | Initial/version registration, validation, active pointer, activation, malformed registry, inference switching |
+| `tests/test_retraining.py` | 9 | Approved-only data, same holdout, duplicate/leakage skips, insufficient data, artifact-write rollback, failure rollback, repeat versioning, report naming |
+| `tests/test_day6_api.py` | 15 | Queue endpoints, auto-enqueue, feedback mirroring, versions, retrain, activation, error paths, OpenAPI |
 
 Run them with:
 
@@ -635,14 +872,19 @@ uv run pytest -v
 python -m pytest -v
 ```
 
-Latest result: **66 passed** (one upstream Starlette/httpx deprecation
+Latest result: **225 passed** (one upstream Starlette/httpx deprecation
 warning). Reproducibility was also checked: Day 2 regenerated identical
 processed data, Day 3 reproduced 0.6250 accuracy / 0.5357 macro F1, and Day 4
-reproduced 0.7500 accuracy / 0.3750 macro F1.
+reproduced 0.7500 accuracy / 0.3750 macro F1. The Day 5 analysis reproduced
+0.7500 accuracy on the same 8 held-out rows. Day 6 retraining reproduced
+0.7500 accuracy / 0.3750 macro F1 on the same holdout; no improvement is
+claimed.
 
 ### Smoke runner
 
-`main.py` uses `TestClient` and checks every route without starting a server:
+`main.py` uses `TestClient` and checks the Day 1–5 routes without starting a
+server. It also checks the Day 6 queue and registry read endpoints; the queue is
+redirected to a temporary file so the smoke run does not change real evidence.
 
 ```bash
 uv run python main.py
@@ -650,8 +892,10 @@ uv run python main.py
 
 It checks `/health`, `/tickets`, `/tickets/TKT-1001`,
 `/tickets/TKT-9999`, both preview paths, all five `/predict` samples, all five
-`/predict/logistic` samples, and blank predictions for both endpoints. Actual
-results:
+`/predict/logistic` samples (including explanations), `/review-queue`,
+`/models/versions`, `/analysis/summary`, `/dashboard`, blank predictions for
+both endpoints, and an invalid feedback request that is deliberately not
+stored. Actual results:
 
 ```text
 GET /health -> 200
@@ -670,13 +914,20 @@ POST /predict/logistic (Technical) -> 200 -> Technical
 POST /predict/logistic (Account) -> 200 -> Account
 POST /predict/logistic (General) -> 200 -> General
 POST /predict/logistic (Technical) -> 200 -> Technical
+GET /review-queue -> 200 (5 low-confidence records, all pending)
+GET /models/versions -> 200
+GET /analysis/summary -> 200
+GET /dashboard -> 200 (HTML)
 POST /predict (blank) -> 422
 POST /predict/logistic (blank) -> 422
+POST /feedback (invalid confidence) -> 422 (not stored)
 Smoke checks passed.
 ```
 
-Day 3 verification used `TestClient` only. Day 4 was also verified with a live
-Uvicorn server.
+The actual dashboard output was saved to `reports/dashboard_preview.html`; the
+full Day 5 smoke log is in `reports/day5_smoke_output.txt`, and the Day 6
+evidence run is in `reports/day6_smoke_output.txt`. Day 3–6 verification used
+`TestClient`; Day 4 was also verified with a live Uvicorn server.
 
 ### Live server check (Day 4)
 
@@ -694,7 +945,7 @@ the running server over HTTP:
 
 The server was stopped after the checks.
 
-## 10. Design decisions
+## 12. Design decisions
 
 - **Single application:** extending one `app/` package avoids duplicated
   entry points and keeps Day 1 behavior intact as later days are added.
@@ -723,12 +974,26 @@ The server was stopped after the checks.
   so a model can never be served with a mismatched transformation.
 - **Separate prediction routes:** `/predict` keeps the Day 3 contract stable
   while `/predict/logistic` exposes the Day 4 model for comparison.
+- **Local explanations, not global importance:** Day 5 multiplies one input's
+  active TF-IDF values by the predicted class's coefficients. It does not
+  present global model weights as if they explained a single prediction.
+- **One threshold source:** `config.REVIEW_THRESHOLD` is shared by live
+  prediction and held-out analysis, so the flag cannot drift between features.
+- **Append-only JSON Lines feedback:** one JSON object per line avoids CSV
+  quoting problems and never rewrites earlier reviewer records.
+- **Held-out analysis only:** validation analysis uses the deterministic 25%
+  split that was excluded from training; labels are never model inputs.
+- **Unavailable is not zero:** classes with no validation samples return
+  `null` accuracy, distinct from a measured `0.0`.
+- **Escape at the boundary:** the dashboard escapes every dynamic value before
+  HTML insertion and uses no JavaScript.
 - **uv first, pip fallback:** `uv sync`/`uv run` is the preferred workflow;
   `requirements.txt` remains aligned for environments without uv.
-- **Honest verification claims:** Day 3 was verified with `TestClient`. Day 4
-  was verified with both `TestClient` and a live Uvicorn server.
+- **Honest verification claims:** Day 3 and Day 5 were verified with
+  `TestClient`. Day 4 was verified with both `TestClient` and a live Uvicorn
+  server. No browser or server is claimed for Day 5.
 
-## 11. Extension points and next steps
+## 13. Extension points and next steps
 
 `models/` and `utils/` remain the extension points for future ML and shared
 utility code. The existing prediction boundary can grow without changing the
@@ -739,9 +1004,10 @@ The most important improvement is data, not model complexity: 32 rows and one
 tickets, especially for `General`, `Billing`, and `Account`, would make
 evaluation more meaningful. Cross-validation would also give a more stable
 estimate than one fixed 24/8 split. Other safe extensions include request
-logging, richer prediction metadata, and a model version field in the response.
+logging, reviewer authentication, a feedback review workflow, periodic
+re-analysis after feedback, and a model version field in the response.
 
-## 12. Reproduce from scratch
+## 14. Reproduce from scratch
 
 ```bash
 uv sync
@@ -758,5 +1024,8 @@ For an optional local server in a normal terminal:
 uv run uvicorn app.main:app --reload
 ```
 
-Then open <http://127.0.0.1:8000/docs>. Day 3 checks in this workspace used
-`TestClient`; Day 4 was also checked against a live Uvicorn server.
+Then open <http://127.0.0.1:8000/docs>. Day 3 and Day 5 checks in this
+workspace used `TestClient`; Day 4 was also checked against a live Uvicorn
+server. The Day 5 dashboard can be inspected at
+<http://127.0.0.1:8000/dashboard> in a normal local terminal, but this workspace
+saved the HTML through `TestClient` instead of opening a browser.

@@ -1,0 +1,417 @@
+GET /health -> 200
+{
+  "status": "success",
+  "message": "VJ Assist AI API is running",
+  "total_tickets": 30
+}
+GET /tickets -> 200 (30 tickets)
+{
+  "ticket_id": "TKT-1001",
+  "customer_name": "Ananya Rao",
+  "product": "Client Portal",
+  "issue_text": "Unable to log in after resetting the password; the portal reports \"Invalid credentials\" for the new password.",
+  "priority": "high",
+  "category": "authentication",
+  "status": "open",
+  "created_at": "2026-12-01T09:15:00"
+}
+GET /tickets/TKT-1001 -> 200
+{
+  "ticket_id": "TKT-1001",
+  "customer_name": "Ananya Rao",
+  "product": "Client Portal",
+  "issue_text": "Unable to log in after resetting the password; the portal reports \"Invalid credentials\" for the new password.",
+  "priority": "high",
+  "category": "authentication",
+  "status": "open",
+  "created_at": "2026-12-01T09:15:00"
+}
+GET /tickets/TKT-9999 -> 404
+{
+  "detail": "Ticket 'TKT-9999' not found"
+}
+GET /tickets/preview -> 200 (10 records)
+{
+  "ticket_id": "TKT-2001",
+  "subject": "login fails after password reset",
+  "description": "the client portal rejects the new password and shows invalid credentials",
+  "priority": "high",
+  "channel": "email",
+  "category": "authentication",
+  "model_text": "login fails after password reset the client portal rejects the new password and shows invalid credentials",
+  "text_length": 105,
+  "word_count": 16,
+  "has_urgent_words": false
+}
+GET /t/preview -> 200 (10 records)
+POST /predict (Billing) -> 200
+{
+  "predicted_category": "Billing",
+  "confidence": 0.9386498329768509,
+  "class_probabilities": {
+    "Account": 0.016091986726637475,
+    "Billing": 0.9386498329768509,
+    "General": 0.035070869924544175,
+    "Technical": 0.01018731037196806
+  }
+}
+POST /predict (Technical) -> 200
+{
+  "predicted_category": "Technical",
+  "confidence": 0.5603795325215687,
+  "class_probabilities": {
+    "Account": 0.10105517052064733,
+    "Billing": 0.13315515881167905,
+    "General": 0.2054101381461048,
+    "Technical": 0.5603795325215687
+  }
+}
+POST /predict (Account) -> 200
+{
+  "predicted_category": "Account",
+  "confidence": 0.7007185858641459,
+  "class_probabilities": {
+    "Account": 0.7007185858641459,
+    "Billing": 0.1140739939025636,
+    "General": 0.1438676029330054,
+    "Technical": 0.04133981730028589
+  }
+}
+POST /predict (General) -> 200
+{
+  "predicted_category": "General",
+  "confidence": 0.9231326103325621,
+  "class_probabilities": {
+    "Account": 0.03043645255368861,
+    "Billing": 0.037504594585360575,
+    "General": 0.9231326103325621,
+    "Technical": 0.008926342528388639
+  }
+}
+POST /predict (Technical) -> 200
+{
+  "predicted_category": "Technical",
+  "confidence": 0.555829266599692,
+  "class_probabilities": {
+    "Account": 0.1593471783008442,
+    "Billing": 0.10634969842581926,
+    "General": 0.17847385667364443,
+    "Technical": 0.555829266599692
+  }
+}
+POST /predict/logistic (Billing) -> 200
+{
+  "predicted_category": "Billing",
+  "confidence": 0.4309329651108285,
+  "class_probabilities": {
+    "Account": 0.18596925791922797,
+    "Billing": 0.4309329651108285,
+    "General": 0.12093380240724097,
+    "Technical": 0.2621639745627025
+  },
+  "manual_review": true,
+  "review_required": true,
+  "top_features": [
+    {
+      "token": "total",
+      "importance": 0.131572
+    },
+    {
+      "token": "billing",
+      "importance": 0.125596
+    },
+    {
+      "token": "billing dashboard",
+      "importance": 0.125596
+    },
+    {
+      "token": "invoice",
+      "importance": 0.117332
+    },
+    {
+      "token": "dashboard",
+      "importance": 0.105742
+    }
+  ]
+}
+POST /predict/logistic (Technical) -> 200
+{
+  "predicted_category": "Technical",
+  "confidence": 0.43579139989906057,
+  "class_probabilities": {
+    "Account": 0.24212174014216983,
+    "Billing": 0.19006218284103424,
+    "General": 0.13202467711773538,
+    "Technical": 0.43579139989906057
+  },
+  "manual_review": true,
+  "review_required": true,
+  "top_features": [
+    {
+      "token": "deployment",
+      "importance": 0.03302
+    },
+    {
+      "token": "api",
+      "importance": 0.025409
+    },
+    {
+      "token": "500",
+      "importance": 0.016722
+    },
+    {
+      "token": "api gateway",
+      "importance": 0.016722
+    },
+    {
+      "token": "gateway",
+      "importance": 0.016722
+    }
+  ]
+}
+POST /predict/logistic (Account) -> 200
+{
+  "predicted_category": "Account",
+  "confidence": 0.3508195624676327,
+  "class_probabilities": {
+    "Account": 0.3508195624676327,
+    "Billing": 0.1854768814287786,
+    "General": 0.12992806846649052,
+    "Technical": 0.33377548763709824
+  },
+  "manual_review": true,
+  "review_required": true,
+  "top_features": [
+    {
+      "token": "password",
+      "importance": 0.179137
+    },
+    {
+      "token": "account",
+      "importance": 0.114253
+    }
+  ]
+}
+POST /predict/logistic (General) -> 200
+{
+  "predicted_category": "General",
+  "confidence": 0.45228686874426416,
+  "class_probabilities": {
+    "Account": 0.1738369287155586,
+    "Billing": 0.14211046998363816,
+    "General": 0.45228686874426416,
+    "Technical": 0.23176573255653926
+  },
+  "manual_review": true,
+  "review_required": true,
+  "top_features": [
+    {
+      "token": "balance",
+      "importance": 0.335252
+    },
+    {
+      "token": "leave",
+      "importance": 0.335252
+    },
+    {
+      "token": "leave balance",
+      "importance": 0.335252
+    },
+    {
+      "token": "quarter",
+      "importance": 0.198005
+    }
+  ]
+}
+POST /predict/logistic (Technical) -> 200
+{
+  "predicted_category": "Technical",
+  "confidence": 0.43623436314898556,
+  "class_probabilities": {
+    "Account": 0.25818775017845985,
+    "Billing": 0.17940125836270976,
+    "General": 0.12617662830984472,
+    "Technical": 0.43623436314898556
+  },
+  "manual_review": true,
+  "review_required": true,
+  "top_features": [
+    {
+      "token": "inventory",
+      "importance": 0.03723
+    },
+    {
+      "token": "slow",
+      "importance": 0.030516
+    },
+    {
+      "token": "slow inventory",
+      "importance": 0.030516
+    },
+    {
+      "token": "mobile",
+      "importance": 0.028194
+    },
+    {
+      "token": "app",
+      "importance": 0.021609
+    }
+  ]
+}
+GET /analysis/summary -> 200
+{
+  "total_validation_samples": 8,
+  "correct_predictions": 6,
+  "incorrect_predictions": 2,
+  "overall_accuracy": 0.75,
+  "class_wise_accuracy": {
+    "Account": {
+      "total": 2,
+      "correct": 1,
+      "accuracy": 0.5
+    },
+    "Billing": {
+      "total": 1,
+      "correct": 0,
+      "accuracy": 0.0
+    },
+    "General": {
+      "total": 0,
+      "correct": 0,
+      "accuracy": null
+    },
+    "Technical": {
+      "total": 5,
+      "correct": 5,
+      "accuracy": 1.0
+    }
+  },
+  "common_misclassification_pairs": [
+    {
+      "actual": "Account",
+      "predicted": "Technical",
+      "count": 1
+    },
+    {
+      "actual": "Billing",
+      "predicted": "Technical",
+      "count": 1
+    }
+  ],
+  "low_confidence_count": 8,
+  "low_confidence_examples": [
+    {
+      "text": "invoice export times out exporting more than 200 invoices to pdf hangs and then returns a 500 error",
+      "actual_label": "Billing",
+      "predicted_label": "Technical",
+      "confidence": 0.374371,
+      "correct": false
+    },
+    {
+      "text": "customer search misses accents crm search returns no results for names with accented characters",
+      "actual_label": "Technical",
+      "predicted_label": "Technical",
+      "confidence": 0.385549,
+      "correct": true
+    },
+    {
+      "text": "password reset link expired the password reset email contains an expired link when requested from the employee portal",
+      "actual_label": "Account",
+      "predicted_label": "Account",
+      "confidence": 0.386804,
+      "correct": true
+    },
+    {
+      "text": "webhook retry stops payment webhooks stop after three attempts and no dead letter event is recorded please investigate asap",
+      "actual_label": "Technical",
+      "predicted_label": "Technical",
+      "confidence": 0.389247,
+      "correct": true
+    },
+    {
+      "text": "staging returns 502 the staging environment returns 502 responses after the latest rollback",
+      "actual_label": "Technical",
+      "predicted_label": "Technical",
+      "confidence": 0.389247,
+      "correct": true
+    },
+    {
+      "text": "api keys cannot read reports service account api keys receive 403 responses from reporting endpoints",
+      "actual_label": "Account",
+      "predicted_label": "Technical",
+      "confidence": 0.392083,
+      "correct": false
+    },
+    {
+      "text": "deployment image build fails the cloud deployment console build failed at the image step with no space left on device",
+      "actual_label": "Technical",
+      "predicted_label": "Technical",
+      "confidence": 0.418959,
+      "correct": true
+    },
+    {
+      "text": "duplicate stock after sync warehouse stock rows are duplicated after the nightly integration run",
+      "actual_label": "Technical",
+      "predicted_label": "Technical",
+      "confidence": 0.444449,
+      "correct": true
+    }
+  ],
+  "review_threshold": 0.6,
+  "validation_source": "deterministic 25% held-out test split of data/processed_tickets.csv (random_state=42); never part of model training",
+  "model": "tfidf_logistic_regression"
+}
+GET /dashboard -> 200 (10524 chars)
+Saved dashboard evidence: C:\Users\trina\OneDrive\Desktop\AIFullStackProject\reports\dashboard_preview.html
+POST /predict (blank) -> 422
+{
+  "detail": [
+    {
+      "type": "value_error",
+      "loc": [
+        "body",
+        "text"
+      ],
+      "msg": "Value error, text must not be blank",
+      "input": "   ",
+      "ctx": {
+        "error": {}
+      }
+    }
+  ]
+}
+POST /predict/logistic (blank) -> 422
+{
+  "detail": [
+    {
+      "type": "value_error",
+      "loc": [
+        "body",
+        "text"
+      ],
+      "msg": "Value error, text must not be blank",
+      "input": "   ",
+      "ctx": {
+        "error": {}
+      }
+    }
+  ]
+}
+POST /feedback (invalid confidence) -> 422 (not stored)
+{
+  "detail": [
+    {
+      "type": "less_than_equal",
+      "loc": [
+        "body",
+        "confidence"
+      ],
+      "msg": "Input should be less than or equal to 1",
+      "input": 1.5,
+      "ctx": {
+        "le": 1.0
+      }
+    }
+  ]
+}
+Smoke checks passed.

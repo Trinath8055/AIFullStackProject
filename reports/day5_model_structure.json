@@ -1,0 +1,25 @@
+{
+  "path": "C:\\Users\\trina\\OneDrive\\Desktop\\AIFullStackProject\\models\\model.joblib",
+  "artifact_type": "Pipeline",
+  "artifact_module": "sklearn.pipeline",
+  "steps": [
+    "tfidf",
+    "classifier"
+  ],
+  "vectorizer_type": "TfidfVectorizer",
+  "classifier_type": "LogisticRegression",
+  "classes": [
+    "Account",
+    "Billing",
+    "General",
+    "Technical"
+  ],
+  "coefficient_shape": [
+    4,
+    417
+  ],
+  "vocabulary_size": 417,
+  "has_predict": true,
+  "has_predict_proba": true,
+  "separate_objects_required": false
+}

@@ -14,6 +14,7 @@ Run from the project root:
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -29,9 +30,16 @@ from sklearn.metrics import (
 )
 from sklearn.pipeline import Pipeline
 
+from models.pipeline_predict import (
+    clear_pipeline_cache,
+    get_review_threshold,
+)
+from reporting import REPORTS_DIR, load_experiments, write_reports
 from train_model import (
     TARGET_COLUMN,
+    TEST_SIZE,
     TEXT_COLUMN,
+    SplitResult,
     TrainingDataError,
     load_processed_data,
     prepare_training_data,
@@ -130,6 +138,50 @@ def train_and_evaluate(
     }
 
 
+def _json_native(value: Any) -> Any:
+    """Convert NumPy scalar values to JSON-safe Python values."""
+    if isinstance(value, dict):
+        return {str(key): _json_native(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_native(item) for item in value]
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return value
+    if hasattr(value, "item"):
+        return value.item()
+    return value
+
+
+def build_run_record(
+    evaluation: dict[str, Any],
+    split: SplitResult,
+    run_id: str | None = None,
+) -> dict[str, Any]:
+    """Build the JSON-serializable record written to the reports directory."""
+    timestamp_utc = datetime.now(timezone.utc)
+    if run_id is None:
+        run_id = f"day4-{timestamp_utc.strftime('%Y%m%dT%H%M%S%fZ')}"
+
+    return {
+        "run_id": run_id,
+        "timestamp_utc": timestamp_utc.isoformat(),
+        "model": "tfidf_logistic_regression",
+        "dataset": "data/processed_tickets.csv",
+        "accuracy": float(evaluation["accuracy"]),
+        "macro_f1": float(evaluation["macro_f1"]),
+        "train_rows": len(split.train),
+        "test_rows": len(split.test),
+        "random_state": RANDOM_STATE,
+        "test_size": TEST_SIZE,
+        "singleton_classes": list(split.singleton_classes),
+        "labels": [str(label) for label in evaluation["labels"]],
+        "confusion_matrix": [
+            [int(value) for value in row] for row in evaluation["confusion"]
+        ],
+        "classification_report": _json_native(evaluation["report_dict"]),
+        "manual_review_threshold": get_review_threshold(),
+    }
+
+
 def save_pipeline(pipeline: Pipeline, model_path: Path = MODEL_PATH) -> Path:
     """Persist the complete pipeline and verify the file was written."""
     model_path = Path(model_path)
@@ -140,12 +192,16 @@ def save_pipeline(pipeline: Pipeline, model_path: Path = MODEL_PATH) -> Path:
     if not model_path.is_file() or model_path.stat().st_size == 0:
         raise RuntimeError(f"Model file was not written correctly: {model_path}")
 
+    # A later in-process load must use the retrained file, not a cached pipeline.
+    clear_pipeline_cache()
     return model_path
 
 
 def run_training(
     data_path: Path = DATA_PATH,
     model_path: Path = MODEL_PATH,
+    reports_dir: Path = REPORTS_DIR,
+    run_id: str | None = None,
 ) -> dict[str, Any]:
     """Run the full Day 4 training workflow and print actual evidence."""
     raw_data = load_processed_data(data_path)
@@ -210,6 +266,16 @@ def run_training(
         + ", ".join(f"{label}={score:.4f}" for label, score in ranked)
     )
 
+    report = build_run_record(evaluation, split, run_id=run_id)
+    metrics_path, confusion_path, experiments_path = write_reports(
+        report, reports_dir
+    )
+    experiment_count = len(load_experiments(experiments_path))
+    print("\nReports:")
+    print(f"  {metrics_path}")
+    print(f"  {confusion_path}")
+    print(f"  {experiments_path} ({experiment_count} runs)")
+
     return {
         "accuracy": evaluation["accuracy"],
         "macro_f1": evaluation["macro_f1"],
@@ -219,6 +285,12 @@ def run_training(
         "singleton_classes": list(split.singleton_classes),
         "model_path": str(saved_path),
         "reloaded_prediction": prediction,
+        "run_id": report["run_id"],
+        "reports": {
+            "metrics_latest": str(metrics_path),
+            "confusion_matrix": str(confusion_path),
+            "experiments": str(experiments_path),
+        },
     }
 
 

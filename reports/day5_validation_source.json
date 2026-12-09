@@ -1,0 +1,15 @@
+{
+  "data_files": [
+    "processed_tickets.csv",
+    "raw_tickets.csv",
+    "tickets.csv"
+  ],
+  "separate_validation_file_found": false,
+  "validation_source": "deterministic 25% held-out test split of data/processed_tickets.csv (random_state=42); never part of model training",
+  "validation_rows": 8,
+  "training_rows": 24,
+  "test_rows": 8,
+  "train_test_indices_disjoint": true,
+  "evaluates_on_training_rows": false,
+  "new_split_created_for_day5": false
+}

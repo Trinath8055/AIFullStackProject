@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import app.main as main_module
+import config
 import train as day4_training
 import train_model as day3_training
 from models import pipeline_predict as inference
@@ -60,9 +61,25 @@ def test_logistic_endpoint_returns_valid_predictions(
         "predicted_category",
         "confidence",
         "class_probabilities",
+        "manual_review",
+        "review_required",
+        "top_features",
     }
     assert body["predicted_category"] in EXPECTED_CATEGORIES
     assert 0.0 <= body["confidence"] <= 1.0
+    assert body["manual_review"] is (
+        body["confidence"] < config.REVIEW_THRESHOLD
+    )
+    assert body["review_required"] is body["manual_review"]
+
+    top_features = body["top_features"]
+    assert isinstance(top_features, list)
+    assert len(top_features) <= 5
+    assert all(set(feature) == {"token", "importance"} for feature in top_features)
+    assert all(feature["importance"] > 0 for feature in top_features)
+    assert top_features == sorted(
+        top_features, key=lambda feature: feature["importance"], reverse=True
+    )
 
     probabilities = body["class_probabilities"]
     assert set(probabilities) == EXPECTED_CATEGORIES
@@ -71,6 +88,29 @@ def test_logistic_endpoint_returns_valid_predictions(
     assert body["confidence"] == pytest.approx(
         probabilities[body["predicted_category"]]
     )
+
+
+@pytest.mark.parametrize(
+    ("confidence", "expected"),
+    [
+        (0.0, True),
+        (0.5999, True),
+        (0.60, False),
+        (0.6001, False),
+        (1.0, False),
+    ],
+)
+def test_manual_review_threshold_boundary(
+    confidence: float, expected: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(config, "REVIEW_THRESHOLD", 0.60)
+    assert inference.requires_manual_review(confidence) is expected
+
+
+@pytest.mark.parametrize("confidence", [-0.01, 1.01])
+def test_manual_review_rejects_invalid_confidence(confidence: float) -> None:
+    with pytest.raises(ValueError, match="between 0 and 1"):
+        inference.requires_manual_review(confidence)
 
 
 def test_blank_text_returns_422(
@@ -159,7 +199,13 @@ def test_day3_predict_route_still_works(
     )
 
     assert response.status_code == 200
-    assert response.json()["predicted_category"] in EXPECTED_CATEGORIES
+    body = response.json()
+    assert body["predicted_category"] in EXPECTED_CATEGORIES
+    assert set(body) == {
+        "predicted_category",
+        "confidence",
+        "class_probabilities",
+    }
 
 
 def test_openapi_includes_logistic_route(client: TestClient) -> None:
@@ -167,3 +213,39 @@ def test_openapi_includes_logistic_route(client: TestClient) -> None:
 
     assert "/predict/logistic" in spec["paths"]
     assert "/predict" in spec["paths"]
+    schema = spec["components"]["schemas"]["LogisticPredictionResponse"]
+    assert "manual_review" in schema["properties"]
+    assert schema["properties"]["manual_review"]["type"] == "boolean"
+    assert "review_required" in schema["properties"]
+    assert "top_features" in schema["properties"]
+
+
+def test_save_pipeline_clears_stale_cached_pipeline(tmp_path: Path) -> None:
+    """A retrained pipeline saved to the same path must be loaded next time."""
+    model_path = tmp_path / "model.joblib"
+
+    first = day4_training.build_pipeline()
+    first.fit(
+        ["alpha one", "alpha two", "beta one", "beta two"],
+        ["Alpha", "Alpha", "Beta", "Beta"],
+    )
+    day4_training.save_pipeline(first, model_path)
+    first_loaded = inference.load_pipeline(model_path)
+
+    assert [
+        str(label) for label in first_loaded.named_steps["classifier"].classes_
+    ] == ["Alpha", "Beta"]
+
+    second = day4_training.build_pipeline()
+    second.fit(
+        ["gamma one", "gamma two", "delta one", "delta two"],
+        ["Gamma", "Gamma", "Delta", "Delta"],
+    )
+    day4_training.save_pipeline(second, model_path)
+    second_loaded = inference.load_pipeline(model_path)
+
+    assert [
+        str(label) for label in second_loaded.named_steps["classifier"].classes_
+    ] == ["Delta", "Gamma"]
+    assert second_loaded is not first_loaded
+    inference.clear_pipeline_cache()

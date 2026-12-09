@@ -1,4 +1,4 @@
-# VJ Assist AI — Day 1 to Day 4 Submission Report
+# VJ Assist AI — Day 1 to Day 5 Submission Report
 
 **Submitted by:** Trinath<br>
 **Date:** 07 December 2026<br>
@@ -7,16 +7,18 @@
 
 ## Introduction
 
-I built the first four days of VJ Assist AI as one small FastAPI project
+I built the first five days of VJ Assist AI as one small FastAPI project
 instead of creating separate applications for each day. Day 1 gives the
 project a clean way to read and serve support tickets. Day 2 adds a
 data-cleaning pipeline and a preview API that returns machine-learning-ready
 records. Day 3 adds a small Naive Bayes ticket-category classifier and a
 prediction API. Day 4 adds a scikit-learn Pipeline that combines TF-IDF with
 Logistic Regression, evaluates it on held-out data, saves the complete pipeline
-with Joblib, and exposes it through a second prediction route. All four days
-use the same application, `app.main:app`, so the project can keep growing
-without duplicate entry points.
+with Joblib, and exposes it through a second prediction route. Day 5 explains
+individual predictions from the real coefficients, flags low-confidence
+results, logs reviewer feedback, analyzes the held-out split, and renders an
+HTML error-analysis dashboard. All five days use the same application,
+`app.main:app`, so the project can keep growing without duplicate entry points.
 
 The main idea was to keep things simple: load the ticket data, validate it,
 serve it through a small API, prepare the same kind of data for a
@@ -401,21 +403,28 @@ route remains unchanged, so existing clients still work.
 }
 ```
 
-The Day 4 sample results were:
+The Day 4 results for the fictional sample inputs were:
 
-| Scenario | Predicted | Confidence |
-| --- | --- | --- |
-| Billing | `Billing` | 0.4309 |
-| Technical | `Technical` | 0.4358 |
-| Account | `Account` | 0.3508 |
-| General | `General` | 0.4523 |
-| Technical | `Technical` | 0.4362 |
+| Scenario | Predicted | Confidence | Below 0.60 threshold (Day 5 rule) |
+| --- | --- | --- | --- |
+| Billing | `Billing` | 0.4309 | `true` |
+| Technical | `Technical` | 0.4358 | `true` |
+| Account | `Account` | 0.3508 | `true` |
+| General | `General` | 0.4523 | `true` |
+| Technical | `Technical` | 0.4362 | `true` |
 
 The Day 4 probabilities are lower and less extreme than the Day 3 Naive Bayes
 probabilities. This does not automatically make Day 4 better or worse. Naive
 Bayes is often overconfident on small datasets, and neither model is calibrated.
 With 32 tickets, the confidence values should be treated as rough model scores,
 not real-world probabilities.
+
+Day 4 itself returned only `predicted_category`, `confidence`, and
+`class_probabilities`. Day 5 applies the review rule and adds `manual_review`,
+`review_required`, and `top_features`. Each training run writes
+`reports/metrics_latest.json`, `reports/confusion_matrix.csv`, and an
+append-only `reports/experiments.json`. `compare_runs.py` ranks those runs by
+held-out macro F1.
 
 The new route handles errors explicitly:
 
@@ -427,6 +436,75 @@ The new route handles errors explicitly:
 
 There is no hardcoded fallback category.
 
+## What I built in Day 5
+
+Day 5 reuses the same saved Day 4 pipeline. It does not train a new model.
+
+Before writing the explanation logic, I inspected `models/model.joblib`. It is
+one complete scikit-learn `Pipeline` with `tfidf` and `classifier` steps, not
+separate vectorizer and classifier files. The saved classifier has classes
+`Account`, `Billing`, `General`, and `Technical`, a coefficient matrix of shape
+`(4, 417)`, and a 417-token vocabulary. The actual inspection is saved in
+`reports/day5_model_structure.json`, and a test guards the structure.
+
+### Explainable predictions
+
+For each prediction, the API now returns `top_features`. Each feature is a
+real TF-IDF token multiplied by the Logistic Regression coefficient for the
+predicted class. Positive contributions are sorted and limited to the top
+five. The implementation handles multiclass class order, the binary
+coefficient case, unknown tokens, and empty text. Negative contributions are
+calculated but excluded from the positive explanation list. It never
+fabricates a token.
+
+The response keeps the Day 4 `predicted_category`, `confidence`, and
+`class_probabilities` fields, and adds `manual_review`, `review_required`, and
+`top_features`. The example text is illustrative; any displayed numbers are
+actual `TestClient` output from the saved model, not hand-written values.
+
+### Review threshold
+
+`config.py` defines `REVIEW_THRESHOLD = 0.60` and validates it. An optional
+`VJ_REVIEW_THRESHOLD` environment variable can override it. Prediction,
+validation analysis, and the dashboard use the same setting; the dashboard
+renders the threshold returned by the analysis function. Confidence below the
+threshold is flagged for review; confidence at or above it is not.
+
+### Feedback
+
+`POST /feedback` validates ticket text, predicted label, confidence, optional
+corrected label, and optional notes. It rejects non-string fields, unsupported
+labels, and invalid confidence. The original `predicted_label` and the separate
+`corrected_label` are stored as distinct fields. Valid records append to
+`logs/feedback.jsonl` with a UTC ISO 8601 timestamp. The JSON Lines format
+avoids CSV quoting problems, the parent directory is created automatically,
+and existing records are never overwritten. Invalid input returns `422`;
+storage failures return a safe `500`.
+
+### Validation analysis
+
+There is no separate validation CSV in the project, so I reported that
+limitation and reused the existing deterministic 25% held-out test split from
+Day 4. I did not create a new split and did not evaluate on training rows. The
+split has 8 rows that were never used for training, and the actual provenance
+is saved in `reports/day5_validation_source.json`.
+
+`analysis/validation_analysis.py` evaluates the saved model on those 8 rows.
+Actual results: 6 correct, 2 incorrect, accuracy 0.7500, low-confidence count 8,
+and threshold 0.60. Class-wise accuracy is Account 1/2, Billing 0/1, General
+0/0 (N/A), and Technical 5/5. The common mistakes are Account→Technical and
+Billing→Technical, one each. A class with no samples returns `null` accuracy,
+not `0.0`.
+
+### Dashboard
+
+`GET /dashboard` returns an HTML page with summary cards, class-wise
+performance, common misclassifications, low-confidence examples, and recent
+feedback. Every dynamic value, including reviewer notes and error messages, is
+escaped with `html.escape`. Empty feedback and unavailable analysis each show a
+useful message. The response was verified with `TestClient` and saved to
+`reports/dashboard_preview.html`; no browser was opened.
+
 ## How I verified everything
 
 I used `uv` to manage the project and its dependencies. The commands I ran
@@ -437,20 +515,27 @@ uv sync
 uv run python preprocess.py
 uv run python train_model.py
 uv run python train.py
+uv run python compare_runs.py
 uv run pytest
 uv run python main.py
 ```
 
-The full test suite has 66 tests:
+The full test suite has 174 tests:
 
 - 6 tests for the Day 1 API;
 - 16 tests for the Day 2 pipeline;
 - 5 tests for the Day 2 preview API;
 - 12 tests for the Day 3 training pipeline;
 - 13 tests for the Day 3 prediction API and regressions;
-- 14 tests for the Day 4 pipeline API and regressions.
+- 22 tests for the Day 4 pipeline API and Day 5 review, explanation, and cache additions;
+- 8 tests for the Day 4 reports and append-only experiment history;
+- 7 tests for the Day 4 run-comparison CLI;
+- 29 tests for Day 5 explanations, artifact structure, and threshold configuration;
+- 35 tests for Day 5 feedback validation and storage;
+- 12 tests for Day 5 validation analysis;
+- 9 tests for the Day 5 dashboard and HTML escaping.
 
-All 66 tests passed. The only warning is an upstream Starlette/httpx
+All 174 tests passed. The only warning is an upstream Starlette/httpx
 deprecation warning, which is not caused by this project.
 
 I also checked reproducibility. Running the Day 2 pipeline again produced
@@ -458,7 +543,8 @@ exactly the same 32 processed rows. Retraining reproduced Day 3 at 0.6250
 accuracy / 0.5357 macro F1 and Day 4 at 0.7500 accuracy / 0.3750 macro F1.
 
 The in-process smoke runner checks every route with `TestClient`, including all
-five prediction samples for both endpoints and blank predictions:
+five prediction samples for both endpoints, the analysis summary, the
+dashboard, and blank predictions:
 
 ```text
 GET /health -> 200
@@ -477,13 +563,25 @@ POST /predict/logistic (Technical) -> 200 -> Technical
 POST /predict/logistic (Account) -> 200 -> Account
 POST /predict/logistic (General) -> 200 -> General
 POST /predict/logistic (Technical) -> 200 -> Technical
+GET /analysis/summary -> 200
+GET /dashboard -> 200 (HTML)
 POST /predict (blank) -> 422
 POST /predict/logistic (blank) -> 422
+POST /feedback (invalid confidence) -> 422 (not stored)
 Smoke checks passed.
 ```
 
-Day 3 was verified with `TestClient` only. I did not start Uvicorn, Swagger UI,
-or a browser for the Day 3 checks.
+The full smoke output is saved in `reports/day5_smoke_output.txt`, and the
+actual dashboard HTML is saved in `reports/dashboard_preview.html`.
+
+The ticket texts in `sample_requests.json` are illustrative fictional inputs.
+The labels, probabilities, explanations, metrics, and HTML in this report are
+actual outputs from the saved local models, captured through `TestClient`; no
+result is a hand-written expected value. They are still results from a small
+demonstration dataset, not production benchmarks.
+
+Day 3 and Day 5 were verified with `TestClient` only. I did not start Uvicorn,
+Swagger UI, or a browser for the Day 5 checks.
 
 For Day 4, I also started the application with Uvicorn and verified the live
 server over HTTP:
@@ -567,42 +665,64 @@ results also showed the accuracy trap: Day 4 improved accuracy from 0.625 to
 0.750 while macro F1 fell from 0.536 to 0.375. Looking only at accuracy would
 have hidden the Billing failure entirely.
 
+Day 5 taught me that explaining a prediction is separate from making the model
+better. A token contribution can show which words pushed the Logistic
+Regression toward a class, but it cannot prove the prediction is correct. I
+also learned to distinguish unavailable metrics from measured zeros: `General`
+has no validation samples, so its accuracy is `null` rather than `0.0`.
+Finally, escaping reviewer text before rendering it is mandatory, because
+feedback is untrusted input.
+
 Finally, small details matter. Route order, consistent response models, cached
 artifacts, and clear error messages made the API easier to use and explain.
 
 ## What I would improve next
 
-Day 4 completes the path from processed text to a fitted pipeline, a saved
-artifact, and a validated prediction API. All four days share one application,
-and the Day 1 to Day 3 contracts still work.
+Day 5 completes the reviewer-facing path from a prediction to an explanation,
+a manual-review decision, a feedback record, and a dashboard. All five days
+share one application, and the Day 1 to Day 4 contracts still work.
 
 The first improvement is still the data. The model needs many more labeled
 tickets, especially for `General`, `Billing`, and `Account`, before its metrics
 mean much. The next steps should be clearer labeling rules, a larger dataset,
 and cross-validation instead of one fixed 24/8 split. After that, I could add
-request logging, prediction metadata, or a model version field to the response.
-A more complex model is not the priority while the data is this small.
+request logging, reviewer authentication, a feedback review workflow, or a
+model version field to the response. A more complex model is not the priority
+while the data is this small.
 
 ## Conclusion
 
-Day 1, Day 2, Day 3, and Day 4 are complete and working. The project has a
-validated ticket API, a deterministic data-cleaning pipeline, a preview API, a
-Naive Bayes classifier, a Logistic Regression pipeline, two prediction routes,
-66 passing tests, and documentation for setup and verification.
+Day 1, Day 2, Day 3, Day 4, and Day 5 are complete and working. The project
+has a validated ticket API, a deterministic data-cleaning pipeline, a preview
+API, a Naive Bayes classifier, a Logistic Regression pipeline, two prediction
+routes, coefficient-based explanations, a shared review threshold, append-only
+feedback storage, validation analysis, an HTML dashboard, append-only
+experiment reports, **174 passing tests**, and documentation for setup and
+verification.
 
-The code is available in the GitHub repository on the `develop` branch. The
-project is structured so the next stage can build on it without starting over.
+The code is available in the GitHub repository on the `main` and `develop`
+branches. The project is structured so the next stage can build on it without
+starting over.
 
 ## Deliverables
 
 | File | Purpose |
 | --- | --- |
-| `app/main.py` | Single FastAPI application for Day 1 to Day 4 routes. |
+| `app/main.py` | Single FastAPI application for Day 1 to Day 5 routes. |
 | `preprocess.py` | Data-cleaning and feature-engineering pipeline. |
 | `train_model.py` | Day 3 training, evaluation, artifact saving, and reload check. |
-| `train.py` | Day 4 pipeline training, evaluation, Joblib saving, and reload check. |
+| `train.py` | Day 4 pipeline training, evaluation, Joblib saving, reload check, and report writing. |
 | `models/predict.py` | Day 3 cached artifact loading and reusable inference. |
-| `models/pipeline_predict.py` | Day 4 cached pipeline loading and reusable inference. |
+| `models/pipeline_predict.py` | Day 4/5 cached pipeline loading, inference, explanations, and review flag. |
+| `config.py` | Day 5 shared review threshold and supported labels. |
+| `feedback_log.py` | Day 5 append-only JSONL reviewer feedback storage. |
+| `analysis/validation_analysis.py` | Day 5 held-out validation metrics and analysis. |
+| `dashboard.py` | Day 5 escaped HTML dashboard renderer. |
+| `reporting.py` | Day 4 metrics JSON, confusion CSV, and append-only experiment history. |
+| `compare_runs.py` | Day 4 run comparison by held-out macro F1. |
+| `reports/metrics_latest.json` | Latest Day 4 metrics, classification report, and confusion matrix. |
+| `reports/confusion_matrix.csv` | Latest labeled Day 4 confusion matrix. |
+| `reports/experiments.json` | Append-only history of Day 4 runs. |
 | `artifacts/trained_model.pkl` | Saved Multinomial Naive Bayes classifier. |
 | `artifacts/vectorizer.pkl` | Saved TF-IDF vectorizer. |
 | `models/model.joblib` | Saved Day 4 TF-IDF + Logistic Regression pipeline. |
@@ -615,9 +735,23 @@ project is structured so the next stage can build on it without starting over.
 | `tests/test_preview_api.py` | Five preview API tests. |
 | `tests/test_training.py` | Twelve Day 3 training tests. |
 | `tests/test_predict_api.py` | Thirteen Day 3 prediction and regression tests. |
-| `tests/test_pipeline_predict_api.py` | Fourteen Day 4 prediction and regression tests. |
+| `tests/test_pipeline_predict_api.py` | Twenty-two Day 4 pipeline and Day 5 review, explanation, and cache tests. |
+| `tests/test_reports.py` | Eight Day 4 report and experiment-history tests. |
+| `tests/test_compare_runs.py` | Seven Day 4 run-comparison tests. |
+| `tests/test_prediction_explanation.py` | Twenty-nine Day 5 artifact, explanation, and threshold tests. |
+| `tests/test_feedback.py` | Thirty-five Day 5 feedback validation, append-only, and storage tests. |
+| `tests/test_analysis.py` | Twelve Day 5 validation analysis and held-out provenance tests. |
+| `tests/test_dashboard.py` | Nine Day 5 dashboard, threshold, formatting, and escaping tests. |
+| `reports/dashboard_preview.html` | Actual Day 5 dashboard output from TestClient. |
+| `reports/day5_model_structure.json` | Actual inspection of the saved pipeline artifact. |
+| `reports/day5_validation_source.json` | Actual held-out validation provenance evidence. |
+| `reports/day5_analysis_summary.json` | Actual Day 5 analysis response. |
+| `reports/day5_analysis_cli_output.json` | Actual Day 5 analysis CLI output. |
+| `reports/day5_prediction_sample.json` | Actual Day 5 explainable prediction response. |
+| `reports/day5_smoke_output.txt` | Full Day 5 smoke-test output. |
 | `main.py` | In-process smoke runner for all routes and both prediction APIs. |
 | `docs/implementation.md` | Technical implementation and verification details. |
+| `docs/day-5-completion-report.md` | Day 5 feature, verification, and limitation report. |
 | `requirements/day-1-foundation.md` | Day 1 specification. |
 | `requirements/day-2-data-pipeline.md` | Day 2 specification. |
 | `requirements/day-3-model-training.md` | Day 3 specification. |

@@ -1435,8 +1435,9 @@ endpoints, and an invalid feedback request that is intentionally **not** stored.
 It prints actual status codes and JSON, confirms the preview alias returns
 identical data, and saves the actual dashboard HTML to
 `reports/dashboard_preview.html`. The smoke runner redirects queue, feedback,
-registry, model, report, and metadata writes to a temporary directory, so running
-it never changes real project evidence.
+registry, model, report, and metadata writes to a temporary directory, so it does
+not change real application state. The dashboard preview evidence file is
+refreshed from the real, read-only feedback log.
 
 Day 7 is also verified by the 41 new automated tests above and by the
 end-to-end `/retrain` test that trains a real new inactive version, confirms the

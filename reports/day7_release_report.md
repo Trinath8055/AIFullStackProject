@@ -250,8 +250,10 @@ Smoke checks passed.
 ```
 
 The smoke run exercises all Day 1–7 routes, including a real batch request, a
-rejected unsupported retraining action, and a valid feedback record. All writes
-are redirected to a temporary directory.
+rejected unsupported retraining action, and a valid feedback record. Queue,
+feedback, registry, model, report, and metadata writes are redirected to a
+temporary directory; the dashboard preview evidence file is refreshed from the
+real, read-only feedback log.
 
 ### Current active model
 

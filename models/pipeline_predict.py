@@ -23,7 +23,7 @@ import config
 from preprocess import normalize_text
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-MODEL_PATH = BASE_DIR / "models" / "model.joblib"
+MODEL_PATH = config.MODEL_ARTIFACT_PATH
 DEFAULT_MODEL_PATH = MODEL_PATH
 
 # Backward-compatible module constants. Runtime decisions read

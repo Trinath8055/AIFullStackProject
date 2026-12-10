@@ -18,8 +18,10 @@ import os
 from pathlib import Path
 from typing import Any
 
+import config
+
 BASE_DIR = Path(__file__).resolve().parent
-REPORTS_DIR = BASE_DIR / "reports"
+REPORTS_DIR = config.REPORTS_DIR
 METRICS_LATEST_FILENAME = "metrics_latest.json"
 CONFUSION_MATRIX_FILENAME = "confusion_matrix.csv"
 EXPERIMENTS_FILENAME = "experiments.json"

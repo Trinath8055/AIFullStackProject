@@ -31,8 +31,10 @@ from models.predict import (
 )
 from preprocess import normalize_text
 
+import config
+
 BASE_DIR = Path(__file__).resolve().parent
-DATA_PATH = BASE_DIR / "data" / "processed_tickets.csv"
+DATA_PATH = config.TRAINING_DATA_PATH
 ARTIFACT_DIR = BASE_DIR / "artifacts"
 TEXT_COLUMN = "model_text"
 CATEGORY_COLUMN = "category"

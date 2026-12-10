@@ -21,6 +21,10 @@ Current progress:
 - **Day 6:** a human-in-the-loop review queue with approve/reject/defer
   actions, a model version registry, controlled retraining from approved
   feedback only, and explicit validated model activation.
+- **Day 7:** production configuration via JSON/environment variables,
+  structured JSON request and prediction logging, batch prediction,
+  model-information and consolidated metadata endpoints, and a safe
+  `/retrain` alias with end-to-end verification.
 
 ## Project structure
 
@@ -28,13 +32,22 @@ Current progress:
 AIFullStackProject/
 ├── app/
 │   ├── __init__.py
-│   └── main.py                 # Single app: Day 1 through Day 6
+│   ├── main.py                 # Single app: Day 1 through Day 7
+│   ├── logging_config.py       # Day 7: JSON Lines console and rotating file logging
+│   ├── routes/
+│   │   └── day7.py             # Day 7: /predict-batch, /retrain, /model-info
+│   ├── schemas/
+│   │   └── day7.py             # Day 7: request/response validation models
+│   └── services/
+│       ├── model_metadata.py   # Day 7: consolidated active-model metadata
+│       └── review_service.py   # Day 7: shared low-confidence queue routing
 ├── analysis/
 │   ├── __init__.py
 │   └── validation_analysis.py  # Day 5: held-out metrics, mistakes, low confidence
 ├── artifacts/
 │   ├── trained_model.pkl       # Day 3: fitted MultinomialNB classifier
-│   └── vectorizer.pkl          # Day 3: fitted TF-IDF vectorizer
+│   ├── vectorizer.pkl          # Day 3: fitted TF-IDF vectorizer
+│   └── model_metadata.json     # Day 7: active version, classes, metrics, thresholds
 ├── data/
 │   ├── tickets.csv             # Day 1: 30 curated support tickets
 │   ├── raw_tickets.csv         # Day 2: 35 deliberately noisy source tickets
@@ -50,7 +63,8 @@ AIFullStackProject/
 │   ├── day-5-completion-report.md # Day 5 final completion report
 │   └── day-6-completion-report.md # Day 6 requirements matrix and actual evidence
 ├── logs/
-│   └── feedback.jsonl          # Day 5: created at runtime; gitignored
+│   ├── feedback.jsonl          # Day 5: created at runtime; gitignored
+│   └── app.log                 # Day 7: rotating structured runtime log; gitignored
 ├── models/
 │   ├── __init__.py
 │   ├── model.joblib            # Day 4: initial saved TF-IDF + Logistic Regression pipeline
@@ -70,6 +84,7 @@ AIFullStackProject/
 │   ├── day5_smoke_output.txt   # Day 5: full in-process smoke-test output
 │   ├── day6_smoke_output.txt   # Day 6: actual queue, retraining, and activation evidence
 │   ├── day6_pytest_output.txt  # Day 6: saved full-suite pytest output
+│   ├── day7_release_report.md  # Day 7: release report and verification summary
 │   └── retraining_report_*.json # Day 6: actual controlled-retraining reports
 ├── requirements/
 │   ├── day-1-foundation.md     # Day 1 specification
@@ -79,7 +94,7 @@ AIFullStackProject/
 ├── utils/
 │   └── __init__.py             # Shared utility extension point
 ├── tests/
-│   ├── conftest.py             # Shared training fixtures and Day 6 storage isolation
+│   ├── conftest.py             # Shared training fixtures and Day 6/7 storage isolation
 │   ├── test_api.py             # Day 1 endpoint tests
 │   ├── test_preprocess.py      # Day 2 pipeline tests
 │   ├── test_preview_api.py     # Day 2 preview endpoint tests
@@ -95,8 +110,11 @@ AIFullStackProject/
 │   ├── test_review_queue.py    # Day 6 queue, actions, and feedback-import tests
 │   ├── test_model_registry.py  # Day 6 registry and activation tests
 │   ├── test_retraining.py      # Day 6 controlled retraining and rollback tests
-│   └── test_day6_api.py        # Day 6 HTTP endpoint tests with TestClient
-├── config.py                   # Day 5/6: review thresholds and target labels
+│   ├── test_day6_api.py        # Day 6 HTTP endpoint tests with TestClient
+│   ├── test_config.py          # Day 7 configuration precedence and validation tests
+│   └── test_day7_api.py        # Day 7 batch, model-info, retrain, logging tests
+├── config.py                   # Day 5-7: validated JSON/env settings and thresholds
+├── config.json                 # Day 7: non-secret application defaults
 ├── dashboard.py                # Day 5: escaped HTML dashboard renderer
 ├── feedback_log.py             # Day 5: append-only JSONL feedback storage
 ├── model_evaluation.py         # Day 6: shared old/new model metrics
@@ -109,7 +127,7 @@ AIFullStackProject/
 ├── reporting.py                # Day 4 report writing and append-only history
 ├── compare_runs.py             # Day 4 run comparison by macro F1
 ├── sample_requests.json        # Fictional prediction examples
-├── main.py                     # In-process TestClient smoke runner
+├── main.py                     # Day 1-7 in-process TestClient smoke runner
 ├── requirements.txt            # pip dependency mirror
 ├── pyproject.toml
 ├── uv.lock
@@ -144,6 +162,12 @@ uv run python main.py
 `python model_registry.py` registers the existing `models/model.joblib` as
 `v1-initial` if it is not registered yet; it is idempotent. The first
 `GET /models/versions` call performs the same registration automatically.
+
+Day 7 reads non-secret defaults from `config.json`; environment variables such
+as `VJ_REVIEW_THRESHOLD`, `VJ_REVIEW_QUEUE_THRESHOLD`, `VJ_MODEL_ARTIFACT_PATH`,
+and `VJ_LOG_LEVEL` override individual values. Set `VJ_CONFIG_PATH` to load a
+different JSON file. See [Day 7 configuration](#day-7-configuration). Runtime
+logs are written to `logs/app.log` and mirrored to the console.
 
 `uv sync` installs all runtime and development dependencies into `.venv` using
 `pyproject.toml` and `uv.lock`; no manual virtual-environment activation is
@@ -193,7 +217,7 @@ All routes live in the same FastAPI application.
 | Day 2 | GET | `/t/preview` | Alias returning identical data. |
 | Day 3 | POST | `/predict` | Predict `Billing`, `Technical`, `Account`, or `General` with Naive Bayes. |
 | Day 4 | POST | `/predict/logistic` | Predict with the Logistic Regression pipeline; Day 5 adds `top_features`, `review_required`, and the `manual_review` alias. |
-| Day 5 | POST | `/feedback` | Append validated reviewer feedback to `logs/feedback.jsonl`. |
+| Day 5 | POST | `/feedback` | Append validated reviewer feedback; optional `ticket_id` is validated and persisted. |
 | Day 5 | GET | `/analysis/summary` | Held-out accuracy, class-wise metrics, mistakes, and low-confidence cases. |
 | Day 5 | GET | `/dashboard` | Browser-viewable HTML error-analysis dashboard. |
 | Day 6 | GET | `/review-queue` | List review records; optional `?status=pending` filter. |
@@ -205,6 +229,9 @@ All routes live in the same FastAPI application.
 | Day 6 | GET | `/models/versions` | List registered versions and the active version. |
 | Day 6 | POST | `/models/retrain` | Run controlled retraining and return its actual report. |
 | Day 6 | POST | `/models/activate/{version_id}` | Validate and activate a registered model version. |
+| Day 7 | POST | `/predict-batch` | Classify a bounded batch with the active Logistic Regression model. |
+| Day 7 | GET | `/model-info` | Active version, artifact, classes, metrics, thresholds, and version count. |
+| Day 7 | POST | `/retrain` | Controlled-retraining alias; registers a new inactive version and never activates it. |
 
 ### Prediction request
 
@@ -249,6 +276,7 @@ Prediction error behavior:
 | Missing `artifacts/trained_model.pkl` or `artifacts/vectorizer.pkl` | `503` with a reminder to run `train_model.py` |
 | Missing active model artifact or invalid registry | `503` with a reminder to run `train.py` or activate a valid version |
 | Invalid feedback confidence or label | `422` with validation detail |
+| Invalid or unsafe `ticket_id` | `422` with validation detail |
 | Feedback file cannot be written | `500` with a generic storage message |
 | Missing validation data or model | `503` from `/analysis/summary`; `/dashboard` still renders an explanatory message |
 | Invalid review action input | `422` with validation detail |
@@ -256,10 +284,15 @@ Prediction error behavior:
 | Approved/rejected record ordered to change again | `409` with the current status |
 | Review queue cannot be read | `503` from `GET /review-queue` |
 | Review queue cannot be written | `500` with a generic storage message |
-| Retraining has no usable approved feedback, insufficient data, or missing training classes | `422` with a clear reason |
+| Empty, oversized, malformed, or duplicate `/predict-batch` input | `422` with validation detail before inference |
+| Missing active model for `/predict-batch` or `/model-info` | `503` with an actionable message |
+| Unexpected batch inference failure | `500` with a generic message; no partial queue writes |
+| Unsupported `/retrain` action | `422` before any training or artifact write |
+| Retraining has no usable approved feedback, insufficient data, or missing training classes | `422` with a clear reason; the previous active model stays active |
 | Unknown model version | `404` |
 | Activation of an invalid or missing artifact | `422`; the previously active version stays active |
-| Unexpected inference, analysis, queue, retraining, or activation failure | `500` with a generic message |
+| Invalid configuration file or value | Application startup fails with a `ConfigurationError` naming the setting |
+| Unexpected inference, analysis, queue, retraining, or activation failure | `500` with a generic message and request ID |
 | Successful prediction, analysis, or feedback write | `200` (`201` for a new feedback record) |
 
 There is no hardcoded fallback category and no fabricated explanation token.
@@ -1149,6 +1182,201 @@ production deployment:
 - add audit logging for review decisions, retraining runs, and activations;
 - keep the dashboard and review UI behind the same access controls.
 
+## Day 7 production hardening
+
+### What Day 7 adds
+
+Day 7 hardens the existing application without changing the Day 1–6 response
+contracts:
+
+- validated JSON + environment configuration, with startup-time checks;
+- structured JSON Lines logging to the console and `logs/app.log`, including a
+  per-request ID and safe prediction, queue, feedback, retraining, and error
+  events;
+- `POST /predict-batch` for bounded multi-ticket inference with low-confidence
+  routing;
+- `GET /model-info` plus a consolidated `artifacts/model_metadata.json`
+  snapshot;
+- `POST /retrain` as a controlled-retraining alias that always reports
+  `activated: false`;
+- a request-level fallback that returns clean JSON for unexpected errors and
+  never exposes stack traces or raw ticket text in logs or responses.
+
+### Day 7 configuration
+
+Configuration is resolved once at import time with this precedence:
+
+1. environment variables (`VJ_*`);
+2. `config.json` (or the file named by `VJ_CONFIG_PATH`);
+3. built-in safe defaults.
+
+A missing default `config.json` is valid. A missing or malformed **explicit**
+`VJ_CONFIG_PATH` is an error so a deployment typo cannot silently change
+settings. Relative paths are resolved against the project root.
+
+| JSON key | Environment override | Default |
+| --- | --- | --- |
+| `model_artifact_path` | `VJ_MODEL_ARTIFACT_PATH` | `models/model.joblib` |
+| `review_queue_path` | `VJ_REVIEW_QUEUE_PATH` | `data/review_queue/review_queue.json` |
+| `feedback_path` | `VJ_FEEDBACK_PATH` | `logs/feedback.jsonl` |
+| `model_registry_path` | `VJ_MODEL_REGISTRY_PATH` | `metadata/model_registry.json` |
+| `model_metadata_path` | `VJ_MODEL_METADATA_PATH` | `artifacts/model_metadata.json` |
+| `training_data_path` | `VJ_TRAINING_DATA_PATH` | `data/processed_tickets.csv` |
+| `tickets_data_path` | `VJ_TICKETS_DATA_PATH` | `data/tickets.csv` |
+| `reports_dir` | `VJ_REPORTS_DIR` | `reports` |
+| `log_file` | `VJ_LOG_FILE` | `logs/app.log` |
+| `confidence_threshold` | `VJ_CONFIDENCE_THRESHOLD` or `VJ_REVIEW_THRESHOLD` | `0.6` |
+| `review_queue_threshold` | `VJ_REVIEW_QUEUE_THRESHOLD` | `0.65` |
+| `model_version` | `VJ_MODEL_VERSION` | `v1-initial` |
+| `logging_level` | `VJ_LOG_LEVEL` or `VJ_LOGGING_LEVEL` | `INFO` |
+| `max_batch_size` | `VJ_MAX_BATCH_SIZE` | `100` (maximum `1000`) |
+
+Thresholds must be finite values in `[0, 1]`; the batch limit must be a positive
+integer; the log level must be a standard level name; and the model version must
+contain only safe identifier characters. Invalid values raise a
+`ConfigurationError` with the setting name.
+
+### Structured logging
+
+`configure_logging()` installs the same JSON formatter on a console handler and
+a rotating file handler (`2 MB`, three backups). Each event is one JSON object:
+
+```json
+{
+  "timestamp": "2026-12-10T08:19:14.310979+00:00",
+  "level": "INFO",
+  "event": "prediction_completed",
+  "logger": "vj_assist",
+  "batch_index": 1,
+  "ticket_id": "TKT-1002",
+  "predicted_category": "Account",
+  "confidence": 0.358755,
+  "review_required": true,
+  "queued_for_review": true,
+  "endpoint": "/predict-batch",
+  "request_id": "581fd96a271f4146b079a14d0d89736f"
+}
+```
+
+Logged event families include startup/shutdown, request completion/failure,
+predictions, confidence/queue decisions, feedback, review decisions, model
+activation, metadata synchronization, retraining start/completion/failure, and
+unhandled exceptions. Ticket text and reviewer free-text notes are deliberately
+never logged. A caller-provided `X-Request-ID` is accepted only when it is short
+and log-safe; otherwise a UUID is generated. The request ID is echoed in the
+`X-Request-ID` response header, and responses also set
+`X-Content-Type-Options: nosniff`.
+
+### Batch prediction
+
+```json
+{
+  "tickets": [
+    {
+      "ticket_id": "TKT-1001",
+      "text": "The invoice total is incorrect and I was charged twice."
+    },
+    {
+      "text": "I cannot log in after a password reset."
+    }
+  ]
+}
+```
+
+```json
+{
+  "total": 2,
+  "review_required_count": 2,
+  "queued_for_review_count": 2,
+  "results": [
+    {
+      "index": 0,
+      "ticket_id": "TKT-1001",
+      "predicted_category": "Billing",
+      "confidence": 0.333587,
+      "class_probabilities": {"Account": 0.12, "Billing": 0.34, "General": 0.21, "Technical": 0.33},
+      "manual_review": true,
+      "review_required": true,
+      "top_features": [{"token": "invoice", "importance": 0.117332}],
+      "queued_for_review": true
+    }
+  ]
+}
+```
+
+Batch behavior:
+
+- text is trimmed and must be non-blank and at most 5,000 characters;
+- the batch must contain 1 to `max_batch_size` tickets;
+- `ticket_id` values must be unique when supplied;
+- normalized ticket text must be unique within the batch;
+- results are returned in input order with zero-based `index`;
+- inference for the whole batch completes before any queue write, so a
+  mid-batch inference failure cannot leave a partial queue side effect;
+- low-confidence results use the same deduplicated review queue as single
+  predictions; `queued_for_review` is true when the record is represented in the
+  queue, including an existing pending duplicate;
+- missing model artifacts return `503`; malformed input returns `422`.
+
+### Model information and metadata
+
+`GET /model-info` reports the active registry version, artifact path and
+existence, architecture, classes, dataset version, training time, stored metrics,
+both thresholds, supported labels, total registered versions, application
+version, and update timestamp. The same information is written atomically to
+`artifacts/model_metadata.json` at startup (when a registry already exists), after
+successful retraining, and after explicit model activation. The registry remains
+the source of truth; the metadata file is a read-only snapshot.
+
+If the active artifact is missing or invalid, `/model-info` returns `503` with an
+actionable message and does not expose a traceback.
+
+### Controlled retraining alias
+
+`POST /retrain` accepts an optional body:
+
+```json
+{"action": "retrain"}
+```
+
+Omitting the body or `action` also selects `retrain`. Any other action returns
+`422` before training starts. The endpoint delegates to the existing Day 6
+`retraining.run_retraining()` flow, returns the actual report, and always reports
+`activated: false`. The new version is registered as inactive; the active
+version is unchanged. No approved feedback returns `422`, and a failed run leaves
+the previous model active. The existing `POST /models/retrain` endpoint remains
+available for backward compatibility.
+
+### Day 7 tests: real versus mocked
+
+The Day 7 suite uses FastAPI `TestClient` end to end. Tests whose docstring
+starts with **Real model** use the actual saved TF-IDF + Logistic Regression
+artifact and real JSON persistence. Mocking is limited to cases where a
+deterministic score or a controlled failure is required:
+
+| Test area | Real or mocked |
+| --- | --- |
+| `/health`, real `/model-info`, real `/predict-batch`, end-to-end `/retrain`, actual feedback persistence | Real model/artifacts and real HTTP + file storage |
+| Low-confidence batch queueing | Prediction function mocked only to force `0.42`; HTTP, queue, dedupe, and JSON storage are real |
+| Mid-batch inference failure | Prediction function mocked to fail on the second ticket; asserts no partial queue writes |
+| Missing model artifact | Model path redirected to a missing temp file; HTTP error path is real |
+| Configuration loading | Temporary JSON files and environment variables; no production files touched |
+| Structured logging | Temporary log file and real formatter/handlers |
+
+### Day 7 limitations
+
+1. Configuration and JSON storage are local-file based; there is no secret
+   manager, database transaction, or multi-process locking.
+2. Reviewer identity, retraining, and activation still have no authentication or
+   authorization; keep the API bound to `127.0.0.1`.
+3. Retraining remains synchronous inside the request; production should use a
+   background job with timeouts.
+4. The rotating file log is operational evidence, not a tamper-proof audit log.
+5. Model activation is process-local: the inference cache is cleared in this
+   process, but other worker processes would need a restart or shared state.
+6. Joblib artifacts can execute code when loaded; only load trusted artifacts
+   generated by this project.
+
 ## Verification
 
 Automated tests:
@@ -1157,10 +1385,10 @@ Automated tests:
 uv run pytest -v
 ```
 
-Latest result: **225 passed** (one upstream Starlette/httpx deprecation
-warning). All 174 Day 1–5 tests still pass; **51 Day 6 tests** cover queue
-behavior, feedback import, registry validation, controlled retraining, rollback
-safety, activation, and every new endpoint through `TestClient`.
+Latest result: **266 passed** (one upstream Starlette/httpx deprecation
+warning). All 225 Day 1–6 tests still pass; **41 Day 7 tests** cover
+configuration, structured logging, batch inference, model information, feedback
+ticket IDs, retraining validation, and end-to-end retraining/metadata updates.
 
 | File | Tests | Coverage |
 | --- | --- | --- |
@@ -1180,10 +1408,14 @@ safety, activation, and every new endpoint through `TestClient`.
 | `tests/test_model_registry.py` | 10 | Initial registration, version registration, validation, active pointer, activation, malformed registry, inference switching |
 | `tests/test_retraining.py` | 9 | Approved-only data, same holdout, duplicate/leakage skips, insufficient data, artifact-write rollback, failure rollback, repeat versioning, report naming |
 | `tests/test_day6_api.py` | 15 | Queue endpoints, auto-enqueue, feedback mirroring, versions, retrain, activation, error paths, OpenAPI |
+| `tests/test_config.py` | 17 | JSON defaults, environment precedence, explicit missing/malformed files, invalid thresholds, levels, versions, batch sizes |
+| `tests/test_day7_api.py` | 24 | Health, real model-info, real batch prediction, low-confidence dedupe, validation, missing model, partial-write safety, feedback IDs, retrain validation/end-to-end, metadata sync, JSON logging, sensitive-data exclusion, safe `500`, OpenAPI |
 
-All 174 Day 1–5 tests are preserved; 51 Day 6 tests bring the suite to 225.
-Day 6 tests isolate the queue, registry, feedback, models, and reports under
-pytest `tmp_path`; they never overwrite real artifacts or feedback.
+All 225 Day 1–6 tests are preserved; 41 Day 7 tests bring the suite to 266.
+Day 7 tests isolate queue, feedback, registry, metadata, models, and reports
+under pytest `tmp_path`; real-model tests still load the actual saved pipeline,
+while mocked tests use real HTTP and file persistence around a controlled
+prediction or failure.
 
 In-process smoke test:
 
@@ -1191,24 +1423,27 @@ In-process smoke test:
 uv run python main.py
 ```
 
-The smoke runner checks the Day 1–5 routes: `/health`, `/tickets`,
+The smoke runner checks the Day 1–7 routes: `/health`, `/tickets`,
 `/tickets/{ticket_id}`, `/tickets/preview`, `/t/preview`, all five `/predict`
 samples, all five `/predict/logistic` samples (including `top_features` and the
-threshold flag), `/analysis/summary`, `/dashboard`, blank predictions for both
+threshold flag), `/review-queue`, `/models/versions`, `/analysis/summary`,
+`/dashboard`, `/model-info`, a real two-ticket `/predict-batch`, an unsupported
+`/retrain` action that must return `422` without writing an artifact, a valid
+feedback record with a ticket ID, blank predictions for both single-prediction
 endpoints, and an invalid feedback request that is intentionally **not** stored.
 It prints actual status codes and JSON, confirms the preview alias returns
 identical data, and saves the actual dashboard HTML to
-`reports/dashboard_preview.html`. Day 6 queue writes are redirected to a
-temporary directory, so running the smoke runner never changes the real review
-queue. The full Day 5 output is preserved in `reports/day5_smoke_output.txt`.
+`reports/dashboard_preview.html`. The smoke runner redirects queue, feedback,
+registry, model, report, and metadata writes to a temporary directory, so running
+it never changes real project evidence.
 
-Day 6 is verified by the 49 automated tests above and by a separate in-process
-evidence run whose output is in `reports/day6_smoke_output.txt`. That run used
-`TestClient` to exercise automatic queueing, user flags, feedback import,
-reviewer decisions, controlled retraining, the registry, and a temporary
-activation/revert drill. It produced the real artifacts described in the Day 6
-section. Day 4 was also verified with a live Uvicorn server earlier in the
-project; the other checks used `TestClient` only.
+Day 7 is also verified by the 41 new automated tests above and by the
+end-to-end `/retrain` test that trains a real new inactive version, confirms the
+active version is unchanged, and checks the consolidated metadata snapshot.
+The release summary is in
+[`reports/day7_release_report.md`](reports/day7_release_report.md). Day 4 was
+also verified with a live Uvicorn server earlier in the project; the other
+checks used `TestClient` only.
 
 ## Documentation
 
@@ -1229,6 +1464,9 @@ project; the other checks used `TestClient` only.
   feature, verification, and limitation report.
 - [`docs/day-6-completion-report.md`](docs/day-6-completion-report.md) - Day 6
   requirements matrix, implementation notes, and actual verification evidence.
+- [`reports/day7_release_report.md`](reports/day7_release_report.md) - Day 7
+  production-hardening release report, endpoint contracts, test evidence, and
+  outstanding limitations.
 
 ## Day 5 complete
 
@@ -1258,3 +1496,19 @@ to the active model, and only three approved records were available. The system
 therefore keeps `v1-initial` active by default and documents the comparison
 rather than claiming an improvement. The next meaningful step is more labeled
 tickets, not a more complex model.
+
+## Day 7 complete
+
+Day 7 keeps every Day 1–6 route and contract intact while adding the production
+surface: validated JSON/environment configuration, structured logging with
+request IDs, batch inference with atomic queue side effects, a consolidated
+model-info/metadata endpoint, optional feedback ticket IDs, and a `/retrain`
+alias that cannot activate a model automatically. Controlled retraining still
+uses approved feedback only, keeps the previous model on failure, writes a new
+inactive version, and updates `artifacts/model_metadata.json` without changing
+the active pointer.
+
+Verification is 266 passing tests (225 preserved Day 1–6 tests plus 41 Day 7
+tests) and a passing in-process smoke run. Remaining limitations are documented
+in the release report: local JSON storage, no authentication, synchronous
+retraining, and an operational log that is not a tamper-proof audit trail.

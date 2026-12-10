@@ -1,10 +1,11 @@
-"""Shared fixtures for Day 3-6 training, prediction, and review tests."""
+"""Shared fixtures for Day 3-7 training, prediction, review, and API tests."""
 
 from pathlib import Path
 
 import pandas as pd
 import pytest
 
+import config
 import feedback_log
 import model_registry
 import retraining
@@ -59,7 +60,7 @@ def isolate_day6_default_storage(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Keep Day 6 queue, registry, feedback, and report writes out of the project.
+    """Keep Day 6/7 queue, registry, feedback, metadata, and report writes out of the project.
 
     Existing Day 1-5 tests do not know about Day 6, but a low-confidence
     prediction now writes a queue record. This fixture gives every test its own
@@ -81,6 +82,9 @@ def isolate_day6_default_storage(
     )
     monkeypatch.setattr(retraining, "MODELS_DIR", tmp_path / "models")
     monkeypatch.setattr(retraining, "REPORTS_DIR", tmp_path / "reports")
+    monkeypatch.setattr(
+        config, "MODEL_METADATA_PATH", tmp_path / "model_metadata.json"
+    )
 
 
 @pytest.fixture(scope="module")

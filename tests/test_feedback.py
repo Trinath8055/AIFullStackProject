@@ -65,6 +65,7 @@ def test_first_feedback_creates_file_and_record(
     assert body["message"] == "Feedback logged successfully."
     record = body["record"]
     assert set(record) == {
+        "ticket_id",
         "ticket_text",
         "predicted_label",
         "confidence",
@@ -72,6 +73,7 @@ def test_first_feedback_creates_file_and_record(
         "reviewer_notes",
         "timestamp",
     }
+    assert record["ticket_id"] is None
     assert record["predicted_label"] == "Billing"
     assert record["corrected_label"] is None
     assert record["reviewer_notes"] is None

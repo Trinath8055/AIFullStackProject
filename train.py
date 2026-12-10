@@ -21,6 +21,8 @@ from typing import Any
 import joblib
 import pandas as pd
 from sklearn.feature_extraction.text import TfidfVectorizer
+
+import config
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
     accuracy_score,
@@ -47,8 +49,8 @@ from train_model import (
 )
 
 BASE_DIR = Path(__file__).resolve().parent
-DATA_PATH = BASE_DIR / "data" / "processed_tickets.csv"
-MODEL_PATH = BASE_DIR / "models" / "model.joblib"
+DATA_PATH = config.TRAINING_DATA_PATH
+MODEL_PATH = config.MODEL_ARTIFACT_PATH
 RANDOM_STATE = 42
 
 

@@ -20,13 +20,15 @@ from typing import Any
 
 import joblib
 
+import config
+
 BASE_DIR = Path(__file__).resolve().parent
-REGISTRY_PATH = BASE_DIR / "metadata" / "model_registry.json"
-MODELS_DIR = BASE_DIR / "models"
-DEFAULT_MODEL_PATH = MODELS_DIR / "model.joblib"
-PROCESSED_DATA_PATH = BASE_DIR / "data" / "processed_tickets.csv"
-METRICS_PATH = BASE_DIR / "reports" / "metrics_latest.json"
-INITIAL_VERSION_ID = "v1-initial"
+REGISTRY_PATH = config.MODEL_REGISTRY_PATH
+MODELS_DIR = config.MODEL_ARTIFACT_PATH.parent
+DEFAULT_MODEL_PATH = config.MODEL_ARTIFACT_PATH
+PROCESSED_DATA_PATH = config.TRAINING_DATA_PATH
+METRICS_PATH = config.REPORTS_DIR / "metrics_latest.json"
+INITIAL_VERSION_ID = config.MODEL_VERSION
 
 
 class ModelRegistryError(RuntimeError):

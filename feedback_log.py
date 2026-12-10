@@ -10,18 +10,23 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import config
 from config import SUPPORTED_LABELS
 
 BASE_DIR = Path(__file__).resolve().parent
-FEEDBACK_LOG_PATH = BASE_DIR / "logs" / "feedback.jsonl"
+FEEDBACK_LOG_PATH = config.FEEDBACK_PATH
 
 MAX_TICKET_TEXT_LENGTH = 5000
 MAX_REVIEWER_NOTES_LENGTH = 2000
+MAX_TICKET_ID_LENGTH = 100
 DEFAULT_RECENT_FEEDBACK_LIMIT = 10
+
+_TICKET_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$")
 
 _CANONICAL_LABELS = {label.lower(): label for label in sorted(SUPPORTED_LABELS)}
 
@@ -108,15 +113,40 @@ def _optional_label(value: object) -> str | None:
     return canonical_label(value)
 
 
+def validate_ticket_id(value: object, field: str = "ticket_id") -> str | None:
+    """Validate an optional external ticket identifier.
+
+    Blank values are treated as absent. The accepted form is intentionally
+    broad enough for curated IDs (``TKT-1001``) and generated queue IDs
+    (``PRED-...``) while rejecting whitespace, path characters, and arbitrary
+    free text.
+    """
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise FeedbackValidationError(f"{field} must be a string or null.")
+    text = value.strip()
+    if not text:
+        return None
+    if len(text) > MAX_TICKET_ID_LENGTH or not _TICKET_ID_PATTERN.fullmatch(text):
+        raise FeedbackValidationError(
+            f"{field} must be 1-{MAX_TICKET_ID_LENGTH} characters and contain "
+            "only letters, digits, '.', '_', ':', or '-'."
+        )
+    return text
+
+
 def build_feedback_record(
     ticket_text: object,
     predicted_label: object,
     confidence: object,
     corrected_label: object = None,
     reviewer_notes: object = None,
+    ticket_id: object = None,
 ) -> dict[str, Any]:
     """Validate inputs and build one JSON-serializable feedback record."""
     record = {
+        "ticket_id": validate_ticket_id(ticket_id),
         "ticket_text": _required_text(
             ticket_text, "ticket_text", MAX_TICKET_TEXT_LENGTH
         ),
@@ -138,6 +168,7 @@ def append_feedback(
     corrected_label: object = None,
     reviewer_notes: object = None,
     path: Path | None = None,
+    ticket_id: object = None,
 ) -> dict[str, Any]:
     """Validate and append one record without overwriting earlier records."""
     record = build_feedback_record(
@@ -146,6 +177,7 @@ def append_feedback(
         confidence=confidence,
         corrected_label=corrected_label,
         reviewer_notes=reviewer_notes,
+        ticket_id=ticket_id,
     )
 
     resolved_path = FEEDBACK_LOG_PATH if path is None else Path(path)

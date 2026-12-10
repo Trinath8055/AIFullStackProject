@@ -1,0 +1,16 @@
+{
+  "model_artifact_path": "models/model.joblib",
+  "review_queue_path": "data/review_queue/review_queue.json",
+  "feedback_path": "logs/feedback.jsonl",
+  "model_registry_path": "metadata/model_registry.json",
+  "model_metadata_path": "artifacts/model_metadata.json",
+  "training_data_path": "data/processed_tickets.csv",
+  "tickets_data_path": "data/tickets.csv",
+  "reports_dir": "reports",
+  "confidence_threshold": 0.6,
+  "review_queue_threshold": 0.65,
+  "model_version": "v1-initial",
+  "logging_level": "INFO",
+  "log_file": "logs/app.log",
+  "max_batch_size": 100
+}

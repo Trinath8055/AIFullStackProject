@@ -1,0 +1,41 @@
+{
+  "model_version": "v1-initial",
+  "active_version_id": "v1-initial",
+  "latest_registered_version_id": "v2-20261209T055309729633Z",
+  "artifact_path": "models/model.joblib",
+  "artifact_exists": true,
+  "architecture": "TF-IDF + Logistic Regression",
+  "classes": [
+    "Account",
+    "Billing",
+    "General",
+    "Technical"
+  ],
+  "dataset_version": "processed-tickets-2a3c3c8098a0",
+  "training_time": "2026-12-07T08:14:34.508464+00:00",
+  "metrics_summary": {
+    "accuracy": 0.75,
+    "macro_f1": 0.375,
+    "test_samples": 8,
+    "labels": [
+      "Account",
+      "Billing",
+      "General",
+      "Technical"
+    ],
+    "source": "reports/metrics_latest.json"
+  },
+  "review_threshold": 0.6,
+  "confidence_threshold": 0.6,
+  "queue_threshold": 0.65,
+  "supported_labels": [
+    "Account",
+    "Billing",
+    "General",
+    "Technical"
+  ],
+  "total_registered_versions": 2,
+  "model_metadata_path": "artifacts/model_metadata.json",
+  "application_version": "0.7.0",
+  "updated_at": "2026-12-10T08:37:54.599148+00:00"
+}

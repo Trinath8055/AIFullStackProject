@@ -1,4 +1,4 @@
-"""Workspace Run entry point: smoke-test the Day 1-5 API without a server."""
+"""Workspace Run entry point: smoke-test the Day 1-7 API without a server."""
 
 import json
 import tempfile
@@ -7,6 +7,9 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 import config
+import feedback_log
+import model_registry
+import retraining
 import review_queue
 from app.main import app
 
@@ -89,12 +92,21 @@ def check_predictions(
 
 
 def main() -> None:
-    """Exercise every Day 1-5 route with TestClient and print actual results."""
-    # Day 6 auto-enqueues low-confidence predictions. Keep this smoke run from
-    # changing the real review queue while still exercising that side effect.
+    """Exercise every Day 1-7 route with TestClient and print actual results."""
+    # Keep the smoke run from changing real queue, feedback, registry, model,
+    # report, or metadata evidence while still exercising every side effect.
     smoke_temp = tempfile.TemporaryDirectory(prefix="vj-assist-smoke-")
-    review_queue.QUEUE_PATH = Path(smoke_temp.name) / "review_queue.json"
-    print(f"Day 6 queue isolated at: {review_queue.QUEUE_PATH}")
+    smoke_dir = Path(smoke_temp.name)
+    real_feedback_path = feedback_log.FEEDBACK_LOG_PATH
+    review_queue.QUEUE_PATH = smoke_dir / "review_queue.json"
+    feedback_log.FEEDBACK_LOG_PATH = smoke_dir / "feedback.jsonl"
+    model_registry.REGISTRY_PATH = smoke_dir / "model_registry.json"
+    retraining.QUEUE_PATH = smoke_dir / "review_queue.json"
+    retraining.REGISTRY_PATH = smoke_dir / "model_registry.json"
+    retraining.MODELS_DIR = smoke_dir / "models"
+    retraining.REPORTS_DIR = smoke_dir / "reports"
+    config.MODEL_METADATA_PATH = smoke_dir / "model_metadata.json"
+    print(f"Smoke-test state isolated at: {smoke_dir}")
 
     client = TestClient(app)
 
@@ -184,7 +196,13 @@ def main() -> None:
         ]:
             raise SystemExit("Low-confidence count exceeds validation samples")
 
-    dashboard_response = client.get("/dashboard")
+    # The dashboard is read-only, so render it from the real feedback evidence
+    # while every write remains isolated in the temporary directory.
+    feedback_log.FEEDBACK_LOG_PATH = real_feedback_path
+    try:
+        dashboard_response = client.get("/dashboard")
+    finally:
+        feedback_log.FEEDBACK_LOG_PATH = smoke_dir / "feedback.jsonl"
     print(
         "GET /dashboard -> "
         f"{dashboard_response.status_code} ({len(dashboard_response.text)} chars)"
@@ -195,6 +213,92 @@ def main() -> None:
             dashboard_response.text, encoding="utf-8"
         )
         print(f"Saved dashboard evidence: {DASHBOARD_EVIDENCE_PATH}")
+
+    model_info_response = client.get("/model-info")
+    print(f"GET /model-info -> {model_info_response.status_code}")
+    print(json.dumps(model_info_response.json(), indent=2))
+    if model_info_response.status_code == 200:
+        model_info = model_info_response.json()
+        if set(model_info["classes"]) != EXPECTED_CATEGORIES:
+            raise SystemExit("Day 7 model-info returned unexpected classes")
+        if not model_info["artifact_exists"]:
+            raise SystemExit("Day 7 model-info reports a missing artifact")
+        if not 0.0 <= model_info["confidence_threshold"] <= 1.0:
+            raise SystemExit("Day 7 model-info returned an invalid threshold")
+        if not 0.0 <= model_info["queue_threshold"] <= 1.0:
+            raise SystemExit("Day 7 model-info returned an invalid queue threshold")
+
+    batch_response = client.post(
+        "/predict-batch",
+        json={
+            "tickets": [
+                {
+                    "ticket_id": "TKT-1001",
+                    "text": "The invoice total is incorrect and I was charged twice.",
+                },
+                {
+                    "ticket_id": "TKT-1002",
+                    "text": "I cannot log in after a password reset.",
+                },
+            ]
+        },
+    )
+    print(f"POST /predict-batch -> {batch_response.status_code}")
+    if batch_response.status_code == 200:
+        batch_body = batch_response.json()
+        print(
+            json.dumps(
+                {
+                    "total": batch_body["total"],
+                    "review_required_count": batch_body[
+                        "review_required_count"
+                    ],
+                    "queued_for_review_count": batch_body[
+                        "queued_for_review_count"
+                    ],
+                },
+                indent=2,
+            )
+        )
+        if batch_body["total"] != 2 or len(batch_body["results"]) != 2:
+            raise SystemExit("Day 7 batch response has the wrong size")
+        for index, result in enumerate(batch_body["results"]):
+            if result["index"] != index:
+                raise SystemExit("Day 7 batch results are out of order")
+            if result["predicted_category"] not in EXPECTED_CATEGORIES:
+                raise SystemExit("Day 7 batch returned an unexpected category")
+            if not 0.0 <= result["confidence"] <= 1.0:
+                raise SystemExit("Day 7 batch returned an invalid confidence")
+
+    retrain_validation_response = client.post(
+        "/retrain", json={"action": "activate"}
+    )
+    print(
+        "POST /retrain (unsupported action) -> "
+        f"{retrain_validation_response.status_code} (no model trained)"
+    )
+    print(json.dumps(retrain_validation_response.json(), indent=2))
+    if list(retraining.MODELS_DIR.glob("ticket_model_*")):
+        raise SystemExit("Day 7 rejected retraining still wrote an artifact")
+
+    feedback_response = client.post(
+        "/feedback",
+        json={
+            "ticket_id": "TKT-1001",
+            "ticket_text": "Smoke-test feedback stored only in the temp folder.",
+            "predicted_label": "Technical",
+            "confidence": 0.4,
+            "corrected_label": "Billing",
+            "reviewer_notes": "Smoke-test reviewer note.",
+        },
+    )
+    print(f"POST /feedback (valid) -> {feedback_response.status_code}")
+    if feedback_response.status_code == 201:
+        feedback_record = feedback_response.json()["record"]
+        if feedback_record["ticket_id"] != "TKT-1001":
+            raise SystemExit("Day 7 feedback did not preserve the ticket ID")
+        if not feedback_log.FEEDBACK_LOG_PATH.is_file():
+            raise SystemExit("Day 7 feedback was not persisted")
 
     blank_response = client.post("/predict", json={"text": "   "})
     print(f"POST /predict (blank) -> {blank_response.status_code}")
@@ -231,6 +335,10 @@ def main() -> None:
         versions_response.status_code,
         analysis_response.status_code,
         dashboard_response.status_code,
+        model_info_response.status_code,
+        batch_response.status_code,
+        retrain_validation_response.status_code,
+        feedback_response.status_code,
         blank_response.status_code,
         blank_logistic_response.status_code,
         invalid_feedback_response.status_code,
@@ -239,7 +347,9 @@ def main() -> None:
         [200, 200, 200, 404, 200, 200]
         + [200] * len(day3_statuses)
         + [200] * len(day4_statuses)
-        + [200, 200, 200, 200, 422, 422, 422]
+        + [200, 200, 200, 200]
+        + [200, 200, 422, 201]
+        + [422, 422, 422]
     )
     if status_codes != expected_codes:
         raise SystemExit(f"Smoke checks failed with status codes {status_codes}")

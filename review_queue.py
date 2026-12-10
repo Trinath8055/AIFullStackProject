@@ -36,7 +36,7 @@ from feedback_log import (
 from preprocess import normalize_text
 
 BASE_DIR = Path(__file__).resolve().parent
-QUEUE_PATH = BASE_DIR / "data" / "review_queue" / "review_queue.json"
+QUEUE_PATH = config.REVIEW_QUEUE_PATH
 
 ALLOWED_STATUSES = ("pending", "approved", "rejected", "deferred")
 ALLOWED_SOURCES = (
@@ -477,6 +477,7 @@ def enqueue_feedback_record(
         confidence=record.get("confidence"),
         source="day5_feedback",
         suggested_label=record.get("corrected_label"),
+        ticket_id=record.get("ticket_id"),
         reviewer=None,
         review_comment=record.get("reviewer_notes"),
         path=path,

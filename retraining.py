@@ -20,6 +20,7 @@ from typing import Any
 import joblib
 import pandas as pd
 
+import config
 import model_evaluation
 import model_registry
 import review_queue
@@ -36,11 +37,11 @@ from train_model import (
 )
 
 BASE_DIR = Path(__file__).resolve().parent
-PROCESSED_DATA_PATH = BASE_DIR / "data" / "processed_tickets.csv"
+PROCESSED_DATA_PATH = config.TRAINING_DATA_PATH
 QUEUE_PATH = review_queue.QUEUE_PATH
 REGISTRY_PATH = model_registry.REGISTRY_PATH
-MODELS_DIR = BASE_DIR / "models"
-REPORTS_DIR = BASE_DIR / "reports"
+MODELS_DIR = config.MODEL_ARTIFACT_PATH.parent
+REPORTS_DIR = config.REPORTS_DIR
 RANDOM_STATE = 42
 
 

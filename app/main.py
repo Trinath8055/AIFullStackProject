@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import logging
 import math
+import time
+import uuid
+from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import HTMLResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field, field_validator
 
 import config
@@ -20,6 +24,14 @@ from analysis.validation_analysis import (
     ValidationAnalysisError,
     analyze_validation,
 )
+from app.logging_config import configure_logging, log_event
+from app.routes.day7 import router as day7_router
+from app.schemas.day7 import TopFeature
+from app.services.model_metadata import (
+    ModelMetadataError,
+    sync_active_model_metadata,
+)
+from app.services.review_service import enqueue_low_confidence
 from dashboard import render_dashboard
 from feedback_log import (
     FeedbackStorageError,
@@ -27,6 +39,7 @@ from feedback_log import (
     append_feedback,
     canonical_label,
     read_recent_feedback,
+    validate_ticket_id,
 )
 from models.pipeline_predict import (
     PipelineArtifactsNotFound,
@@ -35,10 +48,9 @@ from models.pipeline_predict import (
 )
 from models.predict import ModelArtifactsNotFound, predict_ticket_category
 
-DATA_PATH = Path(__file__).resolve().parent.parent / "data" / "tickets.csv"
-PREVIEW_DATA_PATH = (
-    Path(__file__).resolve().parent.parent / "data" / "processed_tickets.csv"
-)
+APP_VERSION = "0.7.0"
+DATA_PATH = config.TICKETS_DATA_PATH
+PREVIEW_DATA_PATH = config.TRAINING_DATA_PATH
 
 REQUIRED_COLUMNS = [
     "ticket_id",
@@ -157,13 +169,6 @@ class PredictionResponse(BaseModel):
         return value
 
 
-class TopFeature(BaseModel):
-    """One TF-IDF token that contributed positively to the predicted class."""
-
-    token: str = Field(min_length=1)
-    importance: float = Field(gt=0.0)
-
-
 class LogisticPredictionResponse(PredictionResponse):
     """Day 4 prediction plus the Day 5 explanation and review flag."""
 
@@ -175,11 +180,21 @@ class LogisticPredictionResponse(PredictionResponse):
 class FeedbackRequest(BaseModel):
     """A reviewer's feedback for one prediction."""
 
+    ticket_id: str | None = Field(default=None, max_length=100)
     ticket_text: str = Field(min_length=1, max_length=5000)
     predicted_label: str = Field(min_length=1, max_length=50)
     confidence: float = Field(ge=0.0, le=1.0)
     corrected_label: str | None = Field(default=None, max_length=50)
     reviewer_notes: str | None = Field(default=None, max_length=2000)
+
+    @field_validator("ticket_id", mode="before")
+    @classmethod
+    def ticket_id_must_be_safe(cls, value: object) -> str | None:
+        """Validate the optional external ticket identifier."""
+        try:
+            return validate_ticket_id(value)
+        except FeedbackValidationError as exc:
+            raise ValueError(str(exc)) from exc
 
     @field_validator("ticket_text", mode="before")
     @classmethod
@@ -241,6 +256,7 @@ class FeedbackRequest(BaseModel):
 class FeedbackRecord(BaseModel):
     """One persisted feedback record."""
 
+    ticket_id: str | None = None
     ticket_text: str
     predicted_label: str
     confidence: float
@@ -604,19 +620,159 @@ def load_preview_records(path: Path | None = None) -> list[PreviewTicket]:
 TICKETS = load_tickets()
 TICKETS_BY_ID = {ticket.ticket_id: ticket for ticket in TICKETS}
 
+configure_logging()
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    """Log lifecycle events and prepare read-only model metadata."""
+    log_event(
+        "application_startup",
+        version=APP_VERSION,
+        total_tickets=len(TICKETS),
+        config_source=config.CONFIG_SOURCE,
+        log_level=config.LOG_LEVEL,
+    )
+    try:
+        registry = model_registry.load_registry()
+        if registry["versions"]:
+            metadata = sync_active_model_metadata()
+            log_event(
+                "model_metadata_ready",
+                model_version=metadata["model_version"],
+                total_registered_versions=metadata[
+                    "total_registered_versions"
+                ],
+                review_threshold=metadata["review_threshold"],
+                queue_threshold=metadata["queue_threshold"],
+            )
+        else:
+            log_event(
+                "model_metadata_pending",
+                message="No model version is registered yet.",
+            )
+    except (ModelMetadataError, model_registry.ModelRegistryError) as exc:
+        log_event(
+            "startup_model_check_failed",
+            level=logging.WARNING,
+            error_type=type(exc).__name__,
+            reason=str(exc),
+        )
+    except Exception as exc:
+        log_event(
+            "startup_model_check_failed",
+            level=logging.ERROR,
+            error_type=type(exc).__name__,
+            exc_info=True,
+        )
+
+    yield
+
+    log_event("application_shutdown", version=APP_VERSION)
+
+
 app = FastAPI(
     title="VJ Assist AI API",
     description=(
         "Support ticket access, ML-ready ticket preview, category prediction, "
         "explainable inference, reviewer feedback, validation analysis, a "
-        "human review queue, model versioning, and controlled retraining "
-        "APIs for the VJ Assist AI project. Day 3 uses Naive Bayes; Day 4 adds "
-        "a Logistic Regression pipeline; Day 5 adds local explanations and an "
-        "error-analysis dashboard; Day 6 adds reviewer decisions and safe "
-        "model version activation."
+        "human review queue, model versioning, controlled retraining, batch "
+        "prediction, and model information APIs for the VJ Assist AI project. "
+        "Day 3 uses Naive Bayes; Day 4 adds a Logistic Regression pipeline; "
+        "Day 5 adds local explanations and an error-analysis dashboard; Day 6 "
+        "adds reviewer decisions and safe model activation; Day 7 adds "
+        "production configuration, structured logging, batch inference, "
+        "model-info, and a retraining alias."
     ),
-    version="0.6.0",
+    version=APP_VERSION,
+    lifespan=lifespan,
 )
+
+app.include_router(day7_router)
+
+
+def _safe_request_id(value: str | None) -> str:
+    """Accept a bounded, log-safe request ID or generate one."""
+    if value:
+        candidate = value.strip()
+        if (
+            1 <= len(candidate) <= 64
+            and all(char.isalnum() or char in "._:-" for char in candidate)
+        ):
+            return candidate
+    return uuid.uuid4().hex
+
+
+@app.middleware("http")
+async def request_logging_middleware(request: Request, call_next):
+    """Attach a request ID and emit one structured completion event."""
+    request_id = _safe_request_id(request.headers.get("X-Request-ID"))
+    request.state.request_id = request_id
+    started = time.perf_counter()
+    response = None
+
+    try:
+        response = await call_next(request)
+        return response
+    except Exception:
+        log_event(
+            "request_failed",
+            level=logging.ERROR,
+            endpoint=request.url.path,
+            method=request.method,
+            request_id=request_id,
+            duration_ms=round((time.perf_counter() - started) * 1000, 2),
+            exc_info=True,
+        )
+        raise
+    finally:
+        if response is not None:
+            status_code = response.status_code
+            level = (
+                logging.INFO
+                if status_code < 400
+                else logging.WARNING
+                if status_code < 500
+                else logging.ERROR
+            )
+            log_event(
+                "request_completed",
+                level=level,
+                endpoint=request.url.path,
+                method=request.method,
+                status_code=status_code,
+                duration_ms=round((time.perf_counter() - started) * 1000, 2),
+                request_id=request_id,
+            )
+            response.headers["X-Request-ID"] = request_id
+            response.headers["X-Content-Type-Options"] = "nosniff"
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(
+    request: Request, exc: Exception
+) -> JSONResponse:
+    """Log unexpected failures and return a safe JSON response."""
+    request_id = getattr(request.state, "request_id", None)
+    log_event(
+        "unhandled_exception",
+        level=logging.ERROR,
+        endpoint=request.url.path,
+        method=request.method,
+        request_id=request_id if isinstance(request_id, str) else None,
+        error_type=type(exc).__name__,
+        exc_info=True,
+    )
+    return JSONResponse(
+        status_code=500,
+        content={
+            "detail": (
+                "Internal server error. Quote the request ID when reporting "
+                "the problem."
+            ),
+            "request_id": request_id if isinstance(request_id, str) else None,
+        },
+    )
 
 
 @app.get("/health", response_model=HealthResponse, summary="Check API health")
@@ -666,11 +822,20 @@ def preview_tickets() -> list[PreviewTicket]:
     response_model=PredictionResponse,
     summary="Predict a ticket category (Day 3 Naive Bayes)",
 )
-def predict_ticket(request: PredictionRequest) -> PredictionResponse:
+def predict_ticket(
+    request: PredictionRequest, http_request: Request
+) -> PredictionResponse:
     """Return the model's broad category prediction for new ticket text."""
     try:
         result = predict_ticket_category(request.text)
     except ModelArtifactsNotFound as exc:
+        log_event(
+            "prediction_unavailable",
+            level=logging.ERROR,
+            endpoint="/predict",
+            request_id=getattr(http_request.state, "request_id", None),
+            error_type=type(exc).__name__,
+        )
         raise HTTPException(
             status_code=503,
             detail=f"Prediction model is not available. {exc}",
@@ -678,11 +843,30 @@ def predict_ticket(request: PredictionRequest) -> PredictionResponse:
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:
+        log_event(
+            "prediction_failed",
+            level=logging.ERROR,
+            endpoint="/predict",
+            request_id=getattr(http_request.state, "request_id", None),
+            error_type=type(exc).__name__,
+            exc_info=True,
+        )
         raise HTTPException(
             status_code=500,
             detail="Prediction failed due to an unexpected error.",
         ) from exc
 
+    confidence = result.get("confidence")
+    log_event(
+        "prediction_completed",
+        endpoint="/predict",
+        request_id=getattr(http_request.state, "request_id", None),
+        engine="naive_bayes",
+        predicted_category=result.get("predicted_category"),
+        confidence=round(float(confidence), 6)
+        if isinstance(confidence, (int, float))
+        else None,
+    )
     return PredictionResponse(**result)
 
 
@@ -693,11 +877,20 @@ def predict_ticket(request: PredictionRequest) -> PredictionResponse:
 )
 def predict_ticket_logistic(
     request: PredictionRequest,
+    http_request: Request,
 ) -> LogisticPredictionResponse:
     """Return the prediction, probabilities, explanation, and review flag."""
+    request_id = getattr(http_request.state, "request_id", None)
     try:
         result = predict_ticket_category_pipeline(request.text)
     except PipelineArtifactsNotFound as exc:
+        log_event(
+            "prediction_unavailable",
+            level=logging.ERROR,
+            endpoint="/predict/logistic",
+            request_id=request_id,
+            error_type=type(exc).__name__,
+        )
         raise HTTPException(
             status_code=503,
             detail=f"Logistic Regression model is not available. {exc}",
@@ -705,27 +898,37 @@ def predict_ticket_logistic(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:
+        log_event(
+            "prediction_failed",
+            level=logging.ERROR,
+            endpoint="/predict/logistic",
+            request_id=request_id,
+            error_type=type(exc).__name__,
+            exc_info=True,
+        )
         raise HTTPException(
             status_code=500,
             detail="Prediction failed due to an unexpected error.",
         ) from exc
 
-    # Day 6: capture low-confidence predictions without changing the Day 4/5
+    # Day 6/7: capture low-confidence predictions without changing the Day 4/5
     # response contract. Queue storage problems must not hide a prediction.
-    try:
-        queue_threshold = config.validate_queue_threshold(
-            config.REVIEW_QUEUE_THRESHOLD
-        )
-        if float(result["confidence"]) < queue_threshold:
-            review_queue.enqueue_prediction(
-                text=request.text,
-                predicted_category=str(result["predicted_category"]),
-                confidence=float(result["confidence"]),
-                source="low_confidence_prediction",
-            )
-    except (review_queue.ReviewQueueError, ValueError, TypeError):
-        pass
+    queued = enqueue_low_confidence(
+        text=request.text,
+        predicted_category=str(result["predicted_category"]),
+        confidence=float(result["confidence"]),
+    )
 
+    log_event(
+        "prediction_completed",
+        endpoint="/predict/logistic",
+        request_id=request_id,
+        engine="logistic_regression",
+        predicted_category=str(result["predicted_category"]),
+        confidence=round(float(result["confidence"]), 6),
+        review_required=bool(result["review_required"]),
+        queued_for_review=queued,
+    )
     return LogisticPredictionResponse(**result)
 
 
@@ -735,8 +938,12 @@ def predict_ticket_logistic(
     status_code=201,
     summary="Log reviewer feedback for a prediction",
 )
-def submit_feedback(request: FeedbackRequest) -> FeedbackResponse:
+def submit_feedback(
+    request: FeedbackRequest,
+    http_request: Request,
+) -> FeedbackResponse:
     """Append validated reviewer feedback to the local append-only log."""
+    request_id = getattr(http_request.state, "request_id", None)
     try:
         record = append_feedback(
             ticket_text=request.ticket_text,
@@ -744,10 +951,18 @@ def submit_feedback(request: FeedbackRequest) -> FeedbackResponse:
             confidence=request.confidence,
             corrected_label=request.corrected_label,
             reviewer_notes=request.reviewer_notes,
+            ticket_id=request.ticket_id,
         )
     except FeedbackValidationError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except FeedbackStorageError as exc:
+        log_event(
+            "feedback_storage_failed",
+            level=logging.ERROR,
+            endpoint="/feedback",
+            request_id=request_id,
+            error_type=type(exc).__name__,
+        )
         raise HTTPException(
             status_code=500,
             detail=(
@@ -760,9 +975,25 @@ def submit_feedback(request: FeedbackRequest) -> FeedbackResponse:
     # queue as pending. It is never approved automatically.
     try:
         review_queue.enqueue_feedback_record(record)
-    except (review_queue.ReviewQueueError, ValueError):
-        pass
+    except (review_queue.ReviewQueueError, ValueError) as exc:
+        log_event(
+            "feedback_queue_mirror_failed",
+            level=logging.WARNING,
+            endpoint="/feedback",
+            request_id=request_id,
+            error_type=type(exc).__name__,
+        )
 
+    log_event(
+        "feedback_submitted",
+        endpoint="/feedback",
+        request_id=request_id,
+        ticket_id=record.get("ticket_id"),
+        predicted_label=record["predicted_label"],
+        corrected_label=record["corrected_label"],
+        confidence=round(float(record["confidence"]), 6),
+        has_correction=record["corrected_label"] is not None,
+    )
     return FeedbackResponse(
         status="success",
         message="Feedback logged successfully.",
@@ -879,6 +1110,15 @@ def _review_action(
         "reject": "rejected",
         "defer": "deferred",
     }[action]
+    log_event(
+        "review_decision_recorded",
+        endpoint=f"/review-queue/{{ticket_id}}/{action}",
+        ticket_id=record["ticket_id"],
+        action=action,
+        review_status=final_status,
+        reviewer=record.get("reviewer"),
+        has_corrected_label=record.get("suggested_label") is not None,
+    )
     return ReviewActionResponse(
         status="success",
         message=f"Review record {final_status}.",
@@ -948,6 +1188,15 @@ def flag_review_record(request: ReviewFlagRequest) -> ReviewFlagResponse:
             detail="The review queue could not be saved.",
         ) from exc
 
+    log_event(
+        "review_queue_flagged",
+        endpoint="/review-queue/flag",
+        ticket_id=record["ticket_id"],
+        predicted_category=record["predicted_category"],
+        confidence=round(float(record["confidence"]), 6),
+        created=created,
+        has_suggested_label=record.get("suggested_label") is not None,
+    )
     return ReviewFlagResponse(
         status="success",
         message=(
@@ -1052,8 +1301,9 @@ def list_model_versions() -> ModelVersionsResponse:
 )
 def retrain_model() -> dict[str, Any]:
     """Retrain from approved corrected feedback and save a new inactive version."""
+    log_event("retraining_started", endpoint="/models/retrain")
     try:
-        return retraining.run_retraining()
+        report = retraining.run_retraining()
     except (
         retraining.RetrainingError,
         review_queue.ReviewQueueError,
@@ -1061,12 +1311,46 @@ def retrain_model() -> dict[str, Any]:
         ValueError,
         FileNotFoundError,
     ) as exc:
+        log_event(
+            "retraining_failed",
+            level=logging.ERROR,
+            endpoint="/models/retrain",
+            error_type=type(exc).__name__,
+            reason=str(exc),
+        )
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:
+        log_event(
+            "retraining_failed",
+            level=logging.ERROR,
+            endpoint="/models/retrain",
+            error_type=type(exc).__name__,
+            exc_info=True,
+        )
         raise HTTPException(
             status_code=500,
             detail="Retraining failed due to an unexpected error.",
         ) from exc
+
+    try:
+        sync_active_model_metadata()
+    except (ModelMetadataError, model_registry.ModelRegistryError) as exc:
+        log_event(
+            "model_metadata_update_failed",
+            level=logging.WARNING,
+            endpoint="/models/retrain",
+            error_type=type(exc).__name__,
+        )
+    log_event(
+        "retraining_completed",
+        endpoint="/models/retrain",
+        new_version_id=report.get("new_version_id"),
+        active_version_id=report.get("active_version_after_retraining"),
+        approved_feedback_samples_used=report.get(
+            "approved_feedback_samples_used"
+        ),
+    )
+    return report
 
 
 @app.post(
@@ -1089,6 +1373,21 @@ def activate_model_version(version_id: str) -> ModelActivationResponse:
         ) from exc
 
     clear_pipeline_cache()
+    try:
+        sync_active_model_metadata()
+    except (ModelMetadataError, model_registry.ModelRegistryError) as exc:
+        log_event(
+            "model_metadata_update_failed",
+            level=logging.WARNING,
+            endpoint="/models/activate/{version_id}",
+            version_id=version_id,
+            error_type=type(exc).__name__,
+        )
+    log_event(
+        "model_activated",
+        endpoint="/models/activate/{version_id}",
+        version_id=version_id,
+    )
     return ModelActivationResponse(
         status="success",
         message=f"Model version {version_id} is now active.",

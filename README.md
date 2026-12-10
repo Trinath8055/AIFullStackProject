@@ -5,6 +5,8 @@ incrementally over 14 days. Each day extends the same `app/` package and the
 same FastAPI application; there are no separate day-specific applications or
 duplicate entry points.
 
+**GitHub repository:** <https://github.com/Trinath8055/AIFullStackProject>
+
 Current progress:
 
 - **Day 1:** CSV-backed ticket access API with health, list, and detail routes.

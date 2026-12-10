@@ -1,6 +1,7 @@
 # Day 7 Release Report — Production Hardening and End-to-End Integration
 
 **Project:** VJ Assist AI Smart Support Ticket Classifier  
+**Repository:** <https://github.com/Trinath8055/AIFullStackProject>  
 **Release:** Day 7  
 **Application version:** 0.7.0  
 **Release date:** 2026-12-10  

@@ -100,11 +100,25 @@ def write_model_metadata(
     return resolved
 
 
+def _read_existing_metadata(path: Path) -> dict[str, Any] | None:
+    """Return an existing metadata object, or None when missing/invalid."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
 def sync_active_model_metadata(
     registry_path: Path | None = None,
     metadata_path: Path | None = None,
 ) -> dict[str, Any]:
-    """Build and persist metadata for the current active model."""
+    """Build and persist metadata for the current active model.
+
+    The write is idempotent: when every field except ``updated_at`` already
+    matches, the existing snapshot (and its original timestamp) is kept. This
+    prevents routine application restarts from rewriting tracked evidence.
+    """
     metadata = build_active_model_metadata(registry_path=registry_path)
     resolved = (
         Path(metadata_path)
@@ -112,5 +126,17 @@ def sync_active_model_metadata(
         else config.MODEL_METADATA_PATH
     )
     metadata["model_metadata_path"] = _display_path(resolved)
+
+    existing = _read_existing_metadata(resolved)
+    if existing is not None:
+        existing_core = {
+            key: value for key, value in existing.items() if key != "updated_at"
+        }
+        metadata_core = {
+            key: value for key, value in metadata.items() if key != "updated_at"
+        }
+        if existing_core == metadata_core:
+            return existing
+
     write_model_metadata(metadata, resolved)
     return metadata

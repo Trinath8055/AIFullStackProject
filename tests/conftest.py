@@ -60,12 +60,12 @@ def isolate_day6_default_storage(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Keep Day 6/7 queue, registry, feedback, metadata, and report writes out of the project.
+    """Keep Day 6/7 queue, registry, feedback, metadata, and report writes out.
 
     Existing Day 1-5 tests do not know about Day 6, but a low-confidence
     prediction now writes a queue record. This fixture gives every test its own
-    temporary queue, registry, feedback log, model directory, and report
-    directory so regression runs never change real evidence.
+    temporary queue, registry, feedback log, model directory, report directory,
+    and metadata path so regression runs never change real evidence.
     """
     monkeypatch.setattr(
         review_queue, "QUEUE_PATH", tmp_path / "review_queue.json"

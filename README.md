@@ -1326,7 +1326,8 @@ both thresholds, supported labels, total registered versions, application
 version, and update timestamp. The same information is written atomically to
 `artifacts/model_metadata.json` at startup (when a registry already exists), after
 successful retraining, and after explicit model activation. The registry remains
-the source of truth; the metadata file is a read-only snapshot.
+the source of truth; the metadata file is a read-only snapshot. Synchronization is
+idempotent: if only the timestamp would change, the existing snapshot is kept.
 
 If the active artifact is missing or invalid, `/model-info` returns `503` with an
 actionable message and does not expose a traceback.

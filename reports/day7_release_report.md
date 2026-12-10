@@ -169,7 +169,9 @@ malformed JSON.
   unchanged.
 - On failure, partial artifacts are removed and the previous active model stays
   active.
-- Consolidated metadata is re-synced after retraining and activation.
+- Consolidated metadata is re-synced after retraining and activation. The
+  snapshot write is idempotent: an unchanged restart preserves the existing
+  timestamp and file bytes.
 
 ---
 
@@ -198,7 +200,7 @@ malformed JSON.
 
 ```text
 .\.venv\Scripts\python.exe -m pytest -q
-266 passed, 1 warning in 16.35s
+266 passed, 1 warning in 15.61s
 ```
 
 The warning is the upstream Starlette/httpx `TestClient` deprecation notice. It

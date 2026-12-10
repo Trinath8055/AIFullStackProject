@@ -442,13 +442,17 @@ def test_model_metadata_sync_writes_valid_snapshot(client: TestClient) -> None:
     metadata = model_metadata.sync_active_model_metadata()
 
     assert config.MODEL_METADATA_PATH.is_file()
-    written = json.loads(
-        config.MODEL_METADATA_PATH.read_text(encoding="utf-8")
-    )
+    first_bytes = config.MODEL_METADATA_PATH.read_bytes()
+    written = json.loads(first_bytes.decode("utf-8"))
     assert written == metadata
     assert written["model_version"] == model_registry.INITIAL_VERSION_ID
     assert written["artifact_exists"] is True
     assert set(written["classes"]) == EXPECTED_CATEGORIES
+
+    second = model_metadata.sync_active_model_metadata()
+
+    assert second == written
+    assert config.MODEL_METADATA_PATH.read_bytes() == first_bytes
 
 
 def test_structured_logging_writes_json_events(tmp_path: Path) -> None:
@@ -484,6 +488,7 @@ def test_structured_logging_writes_json_events(tmp_path: Path) -> None:
 def test_logs_do_not_contain_raw_ticket_text(client: TestClient) -> None:
     configure_logging(force=True)
     unique_text = f"SECRET-TICKET-CONTENT-{uuid.uuid4().hex}"
+    unique_note = f"SECRET-REVIEWER-NOTE-{uuid.uuid4().hex}"
 
     feedback = client.post(
         "/feedback",
@@ -491,6 +496,7 @@ def test_logs_do_not_contain_raw_ticket_text(client: TestClient) -> None:
             "ticket_text": unique_text,
             "predicted_label": "Technical",
             "confidence": 0.4,
+            "reviewer_notes": unique_note,
         },
     )
     batch = client.post(
@@ -501,7 +507,9 @@ def test_logs_do_not_contain_raw_ticket_text(client: TestClient) -> None:
     assert batch.status_code == 200
     log_text = config.LOG_FILE.read_text(encoding="utf-8")
     assert unique_text not in log_text
+    assert unique_note not in log_text
     assert "ticket_text" not in log_text
+    assert "reviewer_notes" not in log_text
 
 
 def test_unexpected_error_returns_safe_json_response(

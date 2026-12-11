@@ -25,6 +25,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 BASE_DIR = Path(__file__).resolve().parent
 DEFAULT_CONFIG_PATH = BASE_DIR / "config.json"
@@ -44,12 +45,42 @@ DEFAULT_LOG_LEVEL = "INFO"
 DEFAULT_MAX_BATCH_SIZE = 100
 MAX_BATCH_SIZE_LIMIT = 1000
 
+# Day 8 LLM integration. The API key is deliberately not part of Settings or
+# config.json: it is read directly from the environment by the LLM service.
+LLM_API_KEY_ENV_VAR = "VJ_LLM_API_KEY"
+DEFAULT_LLM_BASE_URL = "https://api.openai.com/v1"
+DEFAULT_LLM_MODEL = "gpt-4o-mini"
+DEFAULT_LLM_TEMPERATURE = 0.7
+DEFAULT_LLM_MAX_TOKENS = 1024
+DEFAULT_LLM_TIMEOUT_SECONDS = 45.0
+DEFAULT_LLM_CONNECT_TIMEOUT_SECONDS = 10.0
+DEFAULT_LLM_MAX_RETRIES = 2
+DEFAULT_LLM_RETRY_BASE_DELAY_SECONDS = 0.5
+DEFAULT_LLM_RETRY_MAX_DELAY_SECONDS = 8.0
+MAX_LLM_RETRIES = 5
+MAX_LLM_TIMEOUT_SECONDS = 120.0
+MAX_LLM_TOKENS = 16384
+DEFAULT_CORS_ORIGINS = (
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+)
+DEFAULT_LLM_SYSTEM_PROMPT = (
+    "You are VJ Assist AI, a professional customer-support assistant inside "
+    "a support-ticket triage platform. Help agents understand, classify, and "
+    "respond to customer issues. Be accurate, concise, and practical. Use "
+    "short paragraphs or bullet points when they improve clarity. If a "
+    "question is outside customer support or you are unsure, say so instead "
+    "of inventing details, policies, or account data. Never claim to have "
+    "performed actions you cannot perform."
+)
+
 # The four target labels produced by the Day 3/4 category mapping. Feedback
 # validation uses these canonical labels; tests verify the saved model matches.
 SUPPORTED_LABELS = frozenset({"Account", "Billing", "General", "Technical"})
 
 _LOG_LEVELS = frozenset({"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"})
 _MODEL_VERSION_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$")
+_LLM_MODEL_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,199}$")
 
 _DEFAULTS: dict[str, Any] = {
     "model_artifact_path": "models/model.joblib",
@@ -66,6 +97,17 @@ _DEFAULTS: dict[str, Any] = {
     "model_version": DEFAULT_MODEL_VERSION,
     "logging_level": DEFAULT_LOG_LEVEL,
     "max_batch_size": DEFAULT_MAX_BATCH_SIZE,
+    "llm_base_url": DEFAULT_LLM_BASE_URL,
+    "llm_model": DEFAULT_LLM_MODEL,
+    "llm_temperature": DEFAULT_LLM_TEMPERATURE,
+    "llm_max_tokens": DEFAULT_LLM_MAX_TOKENS,
+    "llm_timeout_seconds": DEFAULT_LLM_TIMEOUT_SECONDS,
+    "llm_connect_timeout_seconds": DEFAULT_LLM_CONNECT_TIMEOUT_SECONDS,
+    "llm_max_retries": DEFAULT_LLM_MAX_RETRIES,
+    "llm_retry_base_delay_seconds": DEFAULT_LLM_RETRY_BASE_DELAY_SECONDS,
+    "llm_retry_max_delay_seconds": DEFAULT_LLM_RETRY_MAX_DELAY_SECONDS,
+    "llm_system_prompt": DEFAULT_LLM_SYSTEM_PROMPT,
+    "cors_origins": list(DEFAULT_CORS_ORIGINS),
 }
 
 
@@ -91,6 +133,17 @@ class Settings:
     model_version: str
     log_level: str
     max_batch_size: int
+    llm_base_url: str
+    llm_model: str
+    llm_temperature: float
+    llm_max_tokens: int
+    llm_timeout_seconds: float
+    llm_connect_timeout_seconds: float
+    llm_max_retries: int
+    llm_retry_base_delay_seconds: float
+    llm_retry_max_delay_seconds: float
+    llm_system_prompt: str
+    cors_origins: tuple[str, ...]
     config_path: Path | None
 
 
@@ -177,6 +230,187 @@ def validate_max_batch_size(value: object) -> int:
             f"MAX_BATCH_SIZE must be between 1 and {MAX_BATCH_SIZE_LIMIT}."
         )
     return size
+
+
+def validate_llm_base_url(value: object) -> str:
+    """Return a safe HTTP(S) provider base URL without embedded credentials."""
+    if not isinstance(value, str):
+        raise ConfigurationError("LLM_BASE_URL must be a string.")
+    text = value.strip()
+    if not text:
+        raise ConfigurationError("LLM_BASE_URL must not be blank.")
+    if any(character.isspace() for character in text):
+        raise ConfigurationError("LLM_BASE_URL must not contain whitespace.")
+    try:
+        parsed = urlsplit(text)
+    except ValueError as exc:
+        raise ConfigurationError("LLM_BASE_URL is not a valid URL.") from exc
+    if parsed.scheme not in {"http", "https"}:
+        raise ConfigurationError("LLM_BASE_URL must use http or https.")
+    if not parsed.hostname:
+        raise ConfigurationError("LLM_BASE_URL must include a hostname.")
+    if parsed.username or parsed.password:
+        raise ConfigurationError(
+            "LLM_BASE_URL must not contain embedded credentials."
+        )
+    if parsed.query or parsed.fragment:
+        raise ConfigurationError(
+            "LLM_BASE_URL must not contain a query string or fragment."
+        )
+    return text.rstrip("/")
+
+
+def validate_llm_model(value: object) -> str:
+    """Return a non-empty, log-safe provider model identifier."""
+    if not isinstance(value, str):
+        raise ConfigurationError("LLM_MODEL must be a string.")
+    text = value.strip()
+    if not _LLM_MODEL_PATTERN.fullmatch(text):
+        raise ConfigurationError(
+            "LLM_MODEL must start with a letter or digit and contain only "
+            "letters, digits, '.', '_', ':', '/', '@', or '-'."
+        )
+    return text
+
+
+def validate_llm_temperature(value: object) -> float:
+    """Return a finite sampling temperature in [0, 2]."""
+    if isinstance(value, bool):
+        raise ConfigurationError(
+            "LLM_TEMPERATURE must be a number between 0 and 2."
+        )
+    try:
+        temperature = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ConfigurationError(
+            "LLM_TEMPERATURE must be a number between 0 and 2."
+        ) from exc
+    if not math.isfinite(temperature) or not 0.0 <= temperature <= 2.0:
+        raise ConfigurationError(
+            f"LLM_TEMPERATURE must be between 0 and 2, found {temperature!r}."
+        )
+    return temperature
+
+
+def validate_llm_max_tokens(value: object) -> int:
+    """Return a positive completion token limit within the supported range."""
+    if isinstance(value, bool):
+        raise ConfigurationError("LLM_MAX_TOKENS must be an integer.")
+    if isinstance(value, float) and not value.is_integer():
+        raise ConfigurationError("LLM_MAX_TOKENS must be a whole number.")
+    try:
+        tokens = int(value)
+    except (TypeError, ValueError) as exc:
+        raise ConfigurationError("LLM_MAX_TOKENS must be an integer.") from exc
+    if not 1 <= tokens <= MAX_LLM_TOKENS:
+        raise ConfigurationError(
+            f"LLM_MAX_TOKENS must be between 1 and {MAX_LLM_TOKENS}."
+        )
+    return tokens
+
+
+def validate_llm_timeout(value: object, field: str = "LLM_TIMEOUT_SECONDS") -> float:
+    """Return a finite request timeout within the supported range."""
+    if isinstance(value, bool):
+        raise ConfigurationError(f"{field} must be a number of seconds.")
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ConfigurationError(
+            f"{field} must be a number of seconds."
+        ) from exc
+    if not math.isfinite(seconds) or not 1.0 <= seconds <= MAX_LLM_TIMEOUT_SECONDS:
+        raise ConfigurationError(
+            f"{field} must be between 1 and {MAX_LLM_TIMEOUT_SECONDS} seconds."
+        )
+    return seconds
+
+
+def validate_llm_max_retries(value: object) -> int:
+    """Return a retry count between zero and the supported maximum."""
+    if isinstance(value, bool):
+        raise ConfigurationError("LLM_MAX_RETRIES must be an integer.")
+    if isinstance(value, float) and not value.is_integer():
+        raise ConfigurationError("LLM_MAX_RETRIES must be a whole number.")
+    try:
+        retries = int(value)
+    except (TypeError, ValueError) as exc:
+        raise ConfigurationError("LLM_MAX_RETRIES must be an integer.") from exc
+    if not 0 <= retries <= MAX_LLM_RETRIES:
+        raise ConfigurationError(
+            f"LLM_MAX_RETRIES must be between 0 and {MAX_LLM_RETRIES}."
+        )
+    return retries
+
+
+def validate_llm_retry_delay(value: object, field: str) -> float:
+    """Return a finite retry delay between 0.05 and 60 seconds."""
+    if isinstance(value, bool):
+        raise ConfigurationError(f"{field} must be a number of seconds.")
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ConfigurationError(
+            f"{field} must be a number of seconds."
+        ) from exc
+    if not math.isfinite(seconds) or not 0.05 <= seconds <= 60.0:
+        raise ConfigurationError(
+            f"{field} must be between 0.05 and 60 seconds."
+        )
+    return seconds
+
+
+def validate_llm_system_prompt(value: object) -> str:
+    """Return a bounded, trimmed server-side system prompt."""
+    if not isinstance(value, str):
+        raise ConfigurationError("LLM_SYSTEM_PROMPT must be a string.")
+    text = value.strip()
+    if len(text) > 4000:
+        raise ConfigurationError(
+            "LLM_SYSTEM_PROMPT must be at most 4000 characters."
+        )
+    return text
+
+
+def validate_cors_origins(value: object) -> tuple[str, ...]:
+    """Return unique, validated CORS origins without trailing slashes."""
+    if isinstance(value, str):
+        candidates: list[object] = [
+            item.strip() for item in value.split(",") if item.strip()
+        ]
+    elif isinstance(value, (list, tuple)):
+        candidates = list(value)
+    else:
+        raise ConfigurationError(
+            "CORS_ORIGINS must be a list of origins or a comma-separated string."
+        )
+    if not candidates:
+        raise ConfigurationError("CORS_ORIGINS must contain at least one origin.")
+
+    origins: list[str] = []
+    for candidate in candidates:
+        if not isinstance(candidate, str):
+            raise ConfigurationError("CORS_ORIGINS entries must be strings.")
+        origin = candidate.strip().rstrip("/")
+        try:
+            parsed = urlsplit(origin)
+        except ValueError as exc:
+            raise ConfigurationError(
+                f"Invalid CORS origin: {candidate!r}"
+            ) from exc
+        if (
+            parsed.scheme not in {"http", "https"}
+            or not parsed.netloc
+            or parsed.username
+            or parsed.password
+            or parsed.path not in {"", "/"}
+            or parsed.query
+            or parsed.fragment
+        ):
+            raise ConfigurationError(f"Invalid CORS origin: {candidate!r}")
+        if origin not in origins:
+            origins.append(origin)
+    return tuple(origins)
 
 
 def _validate_path(value: object, field: str) -> Path:
@@ -303,6 +537,51 @@ def load_settings(config_path: str | Path | None = None) -> Settings:
     max_batch_size = validate_max_batch_size(
         value("max_batch_size", env_vars=("VJ_MAX_BATCH_SIZE",))
     )
+    llm_base_url = validate_llm_base_url(
+        value("llm_base_url", env_vars=("VJ_LLM_BASE_URL",))
+    )
+    llm_model = validate_llm_model(
+        value("llm_model", env_vars=("VJ_LLM_MODEL",))
+    )
+    llm_temperature = validate_llm_temperature(
+        value("llm_temperature", env_vars=("VJ_LLM_TEMPERATURE",))
+    )
+    llm_max_tokens = validate_llm_max_tokens(
+        value("llm_max_tokens", env_vars=("VJ_LLM_MAX_TOKENS",))
+    )
+    llm_timeout_seconds = validate_llm_timeout(
+        value("llm_timeout_seconds", env_vars=("VJ_LLM_TIMEOUT_SECONDS",))
+    )
+    llm_connect_timeout_seconds = validate_llm_timeout(
+        value(
+            "llm_connect_timeout_seconds",
+            env_vars=("VJ_LLM_CONNECT_TIMEOUT_SECONDS",),
+        ),
+        field="LLM_CONNECT_TIMEOUT_SECONDS",
+    )
+    llm_max_retries = validate_llm_max_retries(
+        value("llm_max_retries", env_vars=("VJ_LLM_MAX_RETRIES",))
+    )
+    llm_retry_base_delay_seconds = validate_llm_retry_delay(
+        value(
+            "llm_retry_base_delay_seconds",
+            env_vars=("VJ_LLM_RETRY_BASE_DELAY_SECONDS",),
+        ),
+        field="LLM_RETRY_BASE_DELAY_SECONDS",
+    )
+    llm_retry_max_delay_seconds = validate_llm_retry_delay(
+        value(
+            "llm_retry_max_delay_seconds",
+            env_vars=("VJ_LLM_RETRY_MAX_DELAY_SECONDS",),
+        ),
+        field="LLM_RETRY_MAX_DELAY_SECONDS",
+    )
+    llm_system_prompt = validate_llm_system_prompt(
+        value("llm_system_prompt", env_vars=("VJ_LLM_SYSTEM_PROMPT",))
+    )
+    cors_origins = validate_cors_origins(
+        value("cors_origins", env_vars=("VJ_CORS_ORIGINS",))
+    )
 
     path_fields = (
         ("model_artifact_path", ("VJ_MODEL_ARTIFACT_PATH",)),
@@ -335,6 +614,17 @@ def load_settings(config_path: str | Path | None = None) -> Settings:
         model_version=model_version,
         log_level=log_level,
         max_batch_size=max_batch_size,
+        llm_base_url=llm_base_url,
+        llm_model=llm_model,
+        llm_temperature=llm_temperature,
+        llm_max_tokens=llm_max_tokens,
+        llm_timeout_seconds=llm_timeout_seconds,
+        llm_connect_timeout_seconds=llm_connect_timeout_seconds,
+        llm_max_retries=llm_max_retries,
+        llm_retry_base_delay_seconds=llm_retry_base_delay_seconds,
+        llm_retry_max_delay_seconds=llm_retry_max_delay_seconds,
+        llm_system_prompt=llm_system_prompt,
+        cors_origins=cors_origins,
         config_path=resolved_config_path,
     )
 
@@ -360,6 +650,17 @@ REPORTS_DIR = SETTINGS.reports_dir
 LOG_FILE = SETTINGS.log_file
 LOG_LEVEL = SETTINGS.log_level
 MAX_BATCH_SIZE = SETTINGS.max_batch_size
+LLM_BASE_URL = SETTINGS.llm_base_url
+LLM_MODEL = SETTINGS.llm_model
+LLM_TEMPERATURE = SETTINGS.llm_temperature
+LLM_MAX_TOKENS = SETTINGS.llm_max_tokens
+LLM_TIMEOUT_SECONDS = SETTINGS.llm_timeout_seconds
+LLM_CONNECT_TIMEOUT_SECONDS = SETTINGS.llm_connect_timeout_seconds
+LLM_MAX_RETRIES = SETTINGS.llm_max_retries
+LLM_RETRY_BASE_DELAY_SECONDS = SETTINGS.llm_retry_base_delay_seconds
+LLM_RETRY_MAX_DELAY_SECONDS = SETTINGS.llm_retry_max_delay_seconds
+LLM_SYSTEM_PROMPT = SETTINGS.llm_system_prompt
+CORS_ORIGINS = SETTINGS.cors_origins
 
 # Backward-compatible names. They are read at runtime by prediction, queueing,
 # and analysis code so monkeypatching or reloading settings remains possible.

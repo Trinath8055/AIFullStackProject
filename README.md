@@ -27,6 +27,10 @@ Current progress:
   structured JSON request and prediction logging, batch prediction,
   model-information and consolidated metadata endpoints, and a safe
   `/retrain` alias with end-to-end verification.
+- **Day 8:** a server-side OpenAI-compatible LLM gateway with synchronous
+  `/chat`, SSE `/chat/stream`, retries/backoff, safe structured errors,
+  consolidated system status, and a complete React + TypeScript workspace
+  (overview, assistant, history, models, system, settings) served by FastAPI.
 
 ## Project structure
 
@@ -34,15 +38,20 @@ Current progress:
 AIFullStackProject/
 ├── app/
 │   ├── __init__.py
-│   ├── main.py                 # Single app: Day 1 through Day 7
+│   ├── main.py                 # Single app: Day 1 through Day 8
+│   ├── version.py              # Day 8: shared application version (0.8.0)
 │   ├── logging_config.py       # Day 7: JSON Lines console and rotating file logging
 │   ├── routes/
-│   │   └── day7.py             # Day 7: /predict-batch, /retrain, /model-info
+│   │   ├── day7.py             # Day 7: /predict-batch, /retrain, /model-info
+│   │   ├── chat.py             # Day 8: /chat, /chat/stream, /chat/config
+│   │   └── system.py           # Day 8: /system/status, /system/config
 │   ├── schemas/
-│   │   └── day7.py             # Day 7: request/response validation models
+│   │   ├── day7.py             # Day 7: request/response validation models
+│   │   └── chat.py             # Day 8: chat, config, and system models
 │   └── services/
 │       ├── model_metadata.py   # Day 7: consolidated active-model metadata
-│       └── review_service.py   # Day 7: shared low-confidence queue routing
+│       ├── review_service.py   # Day 7: shared low-confidence queue routing
+│       └── llm_service.py      # Day 8: retries, SSE parsing, safe errors
 ├── analysis/
 │   ├── __init__.py
 │   └── validation_analysis.py  # Day 5: held-out metrics, mistakes, low confidence
@@ -114,9 +123,21 @@ AIFullStackProject/
 │   ├── test_retraining.py      # Day 6 controlled retraining and rollback tests
 │   ├── test_day6_api.py        # Day 6 HTTP endpoint tests with TestClient
 │   ├── test_config.py          # Day 7 configuration precedence and validation tests
-│   └── test_day7_api.py        # Day 7 batch, model-info, retrain, logging tests
-├── config.py                   # Day 5-7: validated JSON/env settings and thresholds
-├── config.json                 # Day 7: non-secret application defaults
+│   ├── test_day7_api.py        # Day 7 batch, model-info, retrain, logging tests
+│   ├── test_day8_llm_service.py # Day 8 mocked retries, errors, and SSE parser
+│   └── test_day8_chat_api.py   # Day 8 chat, streaming, CORS, and status tests
+├── frontend/                    # Day 8: React + TypeScript + Vite workspace
+│   ├── src/
+│   │   ├── pages/               # Overview, Chat, History, Models, System, Settings
+│   │   ├── components/          # Layout, chat, and shared UI primitives
+│   │   ├── context/             # Conversations, preferences, status, toasts
+│   │   ├── lib/                 # API client, SSE parser, formatting, storage
+│   │   └── test/                # Vitest + Testing Library tests
+│   ├── vite.config.ts           # Dev proxy / production base `/app/`
+│   └── package.json
+├── config.py                   # Day 5-8: validated JSON/env settings and thresholds
+├── config.json                 # Day 7-8: non-secret application and LLM defaults
+├── .env.example                # Day 8: safe environment-variable template
 ├── dashboard.py                # Day 5: escaped HTML dashboard renderer
 ├── feedback_log.py             # Day 5: append-only JSONL feedback storage
 ├── model_evaluation.py         # Day 6: shared old/new model metrics
@@ -140,11 +161,13 @@ AIFullStackProject/
 ## Stack
 
 - Python 3.10+ (the workspace runs Python 3.14.7)
-- FastAPI, Pydantic, Uvicorn
+- FastAPI, Pydantic, Uvicorn, httpx
 - pandas, NumPy
 - scikit-learn, joblib
-- pytest and FastAPI `TestClient`
-- uv for dependency management, with pip as a fallback
+- React 18, TypeScript, Vite, React Router
+- lucide-react icons, react-markdown, custom CSS design system
+- pytest + FastAPI `TestClient`; Vitest + Testing Library for the UI
+- uv for Python dependencies, npm for the frontend
 
 ## Quick start
 
@@ -160,6 +183,36 @@ uv run python model_registry.py
 uv run pytest
 uv run python main.py
 ```
+
+Day 8 frontend setup and production build:
+
+```powershell
+cd frontend
+npm install
+npm run test
+npm run build
+cd ..
+uv run uvicorn app.main:app --reload
+```
+
+When `frontend/dist/` exists, FastAPI serves the React workspace at
+<http://127.0.0.1:8000/app/> and redirects `/` there. Without a build, `/`
+redirects to `/docs` instead. For frontend development with hot reload, run the
+API on port 8000 and `npm run dev` inside `frontend/`; Vite proxies `/chat`,
+`/system`, and the classifier APIs to FastAPI.
+
+Chat requires a server-side key. Set it in the API process environment (never
+in the frontend or `config.json`):
+
+```powershell
+$env:VJ_LLM_API_KEY = "your-provider-key"
+$env:VJ_LLM_MODEL = "gpt-4o-mini"
+uv run uvicorn app.main:app --reload
+```
+
+See [`.env.example`](.env.example) for every optional LLM setting and
+[Day 8 chat and streaming](#day-8-secure-llm-chat-and-react-workspace) for
+provider-compatible base URLs.
 
 `python model_registry.py` registers the existing `models/model.joblib` as
 `v1-initial` if it is not registered yet; it is idempotent. The first
@@ -234,6 +287,12 @@ All routes live in the same FastAPI application.
 | Day 7 | POST | `/predict-batch` | Classify a bounded batch with the active Logistic Regression model. |
 | Day 7 | GET | `/model-info` | Active version, artifact, classes, metrics, thresholds, and version count. |
 | Day 7 | POST | `/retrain` | Controlled-retraining alias; registers a new inactive version and never activates it. |
+| Day 8 | POST | `/chat` | Complete assistant reply from validated conversation history. |
+| Day 8 | POST | `/chat/stream` | Incremental SSE stream (`meta`, `delta`, `done`, `error`). |
+| Day 8 | GET | `/chat/config` | Non-secret provider, model, limits, and retry policy. |
+| Day 8 | GET | `/system/status` | API, LLM, classifier, and review-queue health snapshot. |
+| Day 8 | GET | `/system/config` | Non-secret runtime limits and thresholds. |
+| Day 8 | GET | `/app/` | Built React workspace served by FastAPI (when a build exists). |
 
 ### Prediction request
 
@@ -1380,6 +1439,214 @@ deterministic score or a controlled failure is required:
 6. Joblib artifacts can execute code when loaded; only load trusted artifacts
    generated by this project.
 
+## Day 8 secure LLM chat and React workspace
+
+Day 8 adds the assistant without weakening any Day 1–7 route or contract. The
+provider key is read only by the backend process from `VJ_LLM_API_KEY`; it is
+never placed in `config.json`, returned by an endpoint, stored in the browser,
+or written to logs.
+
+### Backend structure
+
+| File | Responsibility |
+| --- | --- |
+| `app/services/llm_service.py` | Reusable OpenAI-compatible `/chat/completions` client, timeouts, retry/backoff, status mapping, SSE parsing, safe logging. |
+| `app/routes/chat.py` | `/chat`, `/chat/stream`, `/chat/config`, SSE framing, disconnect handling, request IDs, error responses. |
+| `app/routes/system.py` | `/system/status`, `/system/config`, uptime, classifier/queue/LLM health. |
+| `app/schemas/chat.py` | Bounded history validation, structured response/error/config models. |
+| `app/version.py` | Shared `APP_VERSION = "0.8.0"`. |
+
+### Configuration
+
+Non-secret defaults live in `config.json`. Environment variables override them:
+
+| Variable | Default | Notes |
+| --- | --- | --- |
+| `VJ_LLM_API_KEY` | *(none)* | Required for chat. Server-side only. |
+| `VJ_LLM_BASE_URL` | `https://api.openai.com/v1` | Any OpenAI-compatible endpoint (OpenRouter, Groq, vLLM, Ollama-compatible). |
+| `VJ_LLM_MODEL` | `gpt-4o-mini` | Provider model identifier. |
+| `VJ_LLM_TEMPERATURE` | `0.7` | `0`–`2`. |
+| `VJ_LLM_MAX_TOKENS` | `1024` | `1`–`16384`. |
+| `VJ_LLM_TIMEOUT_SECONDS` | `45` | Read timeout; `1`–`120`. |
+| `VJ_LLM_CONNECT_TIMEOUT_SECONDS` | `10` | Connection timeout. |
+| `VJ_LLM_MAX_RETRIES` | `2` | `0`–`5`. |
+| `VJ_LLM_RETRY_BASE_DELAY_SECONDS` | `0.5` | Exponential backoff base. |
+| `VJ_LLM_RETRY_MAX_DELAY_SECONDS` | `8` | Backoff cap. |
+| `VJ_LLM_SYSTEM_PROMPT` | support-assistant prompt | Server-owned; clients cannot override it. |
+| `VJ_CORS_ORIGINS` | localhost Vite origins | Comma-separated browser origins. |
+
+A missing key is a graceful state: `/chat` and `/chat/stream` return a
+structured `503 llm_not_configured`, `/chat/config` reports `configured: false`,
+and `/system/status` reports `degraded` while every non-LLM feature keeps
+working. Copy [`.env.example`](.env.example) values into your shell or process
+manager; the file is a template and is not loaded automatically.
+
+### Chat contract
+
+`POST /chat` accepts a bounded conversation:
+
+```json
+{
+  "conversation_id": "support-1042",
+  "messages": [
+    { "role": "user", "content": "Draft a reply for a duplicate charge." }
+  ]
+}
+```
+
+The last message must be `user`; only `user` and `assistant` roles are accepted,
+so clients cannot replace the server system prompt. Limits are 40 messages,
+8,000 characters per message, and 32,000 characters per request. A successful
+response contains `id`, `model`, `message.content`, `finish_reason`, `usage`,
+`created_at`, and `request_id`:
+
+```json
+{
+  "id": "chatcmpl-...",
+  "model": "gpt-4o-mini",
+  "message": { "role": "assistant", "content": "..." },
+  "finish_reason": "stop",
+  "usage": { "prompt_tokens": 42, "completion_tokens": 96, "total_tokens": 138 },
+  "created_at": "2026-12-11T10:00:00+00:00",
+  "request_id": "..."
+}
+```
+
+### Streaming contract
+
+`POST /chat/stream` returns `text/event-stream` with `Cache-Control: no-cache,
+no-transform` and `X-Accel-Buffering: no`. Provider handshakes happen before the
+stream opens, so authentication, rate-limit, configuration, and validation
+failures still use normal HTTP status codes. Once streaming starts, events are:
+
+```text
+event: meta
+data: {"request_id":"...","model":"gpt-4o-mini","created_at":"..."}
+
+event: delta
+data: {"index":1,"delta":"The invoice "}
+
+event: done
+data: {"id":"...","content":"The invoice ...","finish_reason":"stop","usage":{...},"request_id":"..."}
+
+event: error
+data: {"code":"llm_stream_interrupted","message":"...","retryable":true,"partial_content":true}
+```
+
+Disconnects are checked between chunks, the upstream `httpx` response and client
+are always closed, and a failed stream emits one typed error event before
+closing. The browser client also aborts the request on Stop, navigation, or
+conversation switch.
+
+### Retry and error policy
+
+Only transient failures are retried with exponential backoff (base delay,
+doubling, capped): HTTP `408`, `429`, `500`, `502`, `503`, `504`, `529`,
+timeouts, and transport errors. `400`, `401`, `403`, `404`, `409`, `413`, `422`
+are never retried. `Retry-After` is honored up to 60 seconds. Error responses
+are structured, safe, and stable:
+
+| Code | HTTP | Retryable | Meaning |
+| --- | --- | --- | --- |
+| `llm_not_configured` | 503 | no | No server-side API key. |
+| `llm_configuration_error` | 503 | no | Invalid `VJ_LLM_*` value. |
+| `llm_authentication_failed` | 502 | no | Provider rejected credentials. |
+| `llm_rate_limited` | 429 | yes | Provider rate limit; may include `Retry-After`. |
+| `llm_timeout` | 504 | yes | Provider timed out. |
+| `llm_network_error` | 502 | yes | Provider unreachable. |
+| `llm_provider_error` | 502 | no | Provider 5xx or unexpected error after retries. |
+| `llm_invalid_request` | 422 | no | Provider rejected the request body. |
+| `llm_malformed_response` | 502 | no | Provider body or stream violated the contract. |
+| `llm_empty_response` | 502 | no | Successful response contained no text. |
+| `llm_stream_interrupted` | 502 | yes | Stream ended before completion. |
+
+### React workspace
+
+The new `frontend/` app is a complete premium SaaS console, not a demo page:
+
+- **Overview** – assistant readiness, classifier accuracy, pending reviews, API
+  uptime, health snapshot, review preview, recent conversations.
+- **Assistant** – streaming and non-streaming chat, markdown rendering, model
+  badge, copy, stop, retry/regenerate after errors, clear conversation,
+  auto-scroll, scroll-to-latest, suggestion prompts, mobile layout.
+- **History** – search across titles/messages, reopen, delete, clear all.
+- **Models** – active classifier, metrics, thresholds, label set, version
+  registry table.
+- **System** – service health, runtime config, security posture, API surface,
+  30-second refresh.
+- **Settings** – read-only provider configuration, chat preferences, JSON
+  export, local history controls.
+
+Design system: Inter variable font, navy sidebar, restrained indigo accent,
+white cards, consistent spacing/typography, lucide icons, responsive layouts at
+1080/900/640/560px. Conversations and preferences live in `localStorage`; no
+fake responses or placeholder AI output exists in the UI.
+
+Frontend commands:
+
+```powershell
+cd frontend
+npm install
+npm run dev      # http://localhost:5173 (proxies the API)
+npm run test     # Vitest + Testing Library
+npm run build    # typecheck + production build into frontend/dist
+```
+
+The production build uses base path `/app/`; FastAPI mounts `frontend/dist` at
+`/app` with an SPA fallback so deep links such as `/app/chat` work.
+
+### Day 8 tests: mocked providers
+
+`tests/test_day8_llm_service.py` and `tests/test_day8_chat_api.py` never call a
+real provider. They inject `httpx.MockTransport` or fake streaming services to
+verify authenticated requests, retries/backoff counts and delays, no-retry
+cases, `Retry-After`, timeouts, network failures, malformed/empty responses,
+stream interruption, SSE event order and framing, disconnect cleanup, missing
+keys, validation limits, CORS preflight, request IDs, `/chat/config`, and
+`/system/status` secrecy. Frontend tests cover the SSE parser, conversation
+storage sanitization, and preference fallbacks.
+
+Real-provider behavior requires `VJ_LLM_API_KEY`; no live provider response is
+claimed or fabricated in this repository.
+
+### Final Day 8 verification
+
+The complete suite was rerun for submission: **305 passed** (one upstream
+Starlette/httpx deprecation warning). The two chat endpoints were additionally
+exercised end-to-end against a temporary local OpenAI-compatible mock provider,
+not a real vendor:
+
+- `POST /chat` returned `200` with the expected assistant message, model,
+  finish reason, usage, and request ID.
+- `POST /chat/stream` returned `text/event-stream` with ordered `meta`, 14
+  incremental `delta` events, and a terminal `done` carrying the assembled
+  content.
+- All six React pages loaded, a message was typed and sent through the real UI,
+  and the mock reply rendered in the transcript.
+- Browser console, runtime exceptions, and failed network requests: **none**.
+- 390 × 844 mobile emulation rendered the full overview with no horizontal
+  overflow or clipped actions.
+- Day 1–7 routes were rechecked live: `/health`, `/tickets`,
+  `/tickets/TKT-1001`, `/tickets/preview`, `/t/preview`, `/predict`,
+  `/predict/logistic`, `/predict-batch`, `/review-queue`, `/model-info`,
+  `/models/versions`, `/analysis/summary`, `/dashboard`, `/docs`,
+  `/openapi.json`, and `/system/config` all returned `200`.
+
+### Day 8 limitations
+
+1. No user authentication or per-user authorization; intended for local
+   demonstration and internal evaluation only.
+2. Conversations and preferences are browser-local, so they do not sync across
+   devices and disappear when browser storage is cleared.
+3. Chat history is not persisted server-side and is not used for retraining.
+4. Provider cost, quotas, and model quality depend on the configured external
+   service; only integration behavior is tested here.
+5. SSE is one-way; there is no tool calling, file upload, or retrieval layer.
+6. Rate limiting and abuse protection for the public chat routes are not
+   implemented (provider limits still apply).
+7. Model training, activation, and review actions remain API-only; the new
+   console is intentionally read-only for model operations.
+
 ## Verification
 
 Automated tests:
@@ -1388,10 +1655,15 @@ Automated tests:
 uv run pytest -v
 ```
 
-Latest result: **266 passed** (one upstream Starlette/httpx deprecation
-warning). All 225 Day 1–6 tests still pass; **41 Day 7 tests** cover
+Latest result: **305 passed** (one upstream Starlette/httpx deprecation
+warning). All 225 Day 1–6 tests still pass; the 41 Day 7 tests still cover
 configuration, structured logging, batch inference, model information, feedback
 ticket IDs, retraining validation, and end-to-end retraining/metadata updates.
+**39 Day 8 tests** cover the mocked LLM gateway, retries/backoff, error mapping,
+SSE parsing/formatting, streaming lifecycle and disconnects, chat validation,
+missing-key handling, CORS, request IDs, `/chat/config`, and `/system/status`
+non-disclosure. The frontend suite adds **9 Vitest tests** for the SSE parser,
+storage sanitization, and preferences.
 
 | File | Tests | Coverage |
 | --- | --- | --- |
@@ -1413,12 +1685,15 @@ ticket IDs, retraining validation, and end-to-end retraining/metadata updates.
 | `tests/test_day6_api.py` | 15 | Queue endpoints, auto-enqueue, feedback mirroring, versions, retrain, activation, error paths, OpenAPI |
 | `tests/test_config.py` | 17 | JSON defaults, environment precedence, explicit missing/malformed files, invalid thresholds, levels, versions, batch sizes |
 | `tests/test_day7_api.py` | 24 | Health, real model-info, real batch prediction, low-confidence dedupe, validation, missing model, partial-write safety, feedback IDs, retrain validation/end-to-end, metadata sync, JSON logging, sensitive-data exclusion, safe `500`, OpenAPI |
+| `tests/test_day8_llm_service.py` | 15 | Authenticated requests, retries and exponential delays, 429/`Retry-After`, no-retry auth/400, timeouts, transport errors, missing key, malformed/empty bodies, safe config errors, SSE parsing, interruption, pre-token retries, stream auth |
+| `tests/test_day8_chat_api.py` | 24 | Sync chat structure and history, validation bounds, 503/502/429/504 paths, retries, config model, SSE event order/headers, pre-stream errors, mid-stream errors, disconnect cleanup, API-key non-disclosure, CORS, system status |
 
-All 225 Day 1–6 tests are preserved; 41 Day 7 tests bring the suite to 266.
-Day 7 tests isolate queue, feedback, registry, metadata, models, and reports
-under pytest `tmp_path`; real-model tests still load the actual saved pipeline,
-while mocked tests use real HTTP and file persistence around a controlled
-prediction or failure.
+All 225 Day 1–6 tests are preserved; 41 Day 7 and 39 Day 8 tests bring the
+backend suite to 305. Day 7 tests isolate queue, feedback, registry, metadata,
+models, and reports under pytest `tmp_path`; real-model tests still load the
+actual saved pipeline, while mocked tests use real HTTP and file persistence
+around a controlled prediction or failure. Day 8 tests never contact a real LLM
+provider and assert that credentials never appear in responses.
 
 In-process smoke test:
 
@@ -1471,6 +1746,13 @@ checks used `TestClient` only.
 - [`reports/day7_release_report.md`](reports/day7_release_report.md) - Day 7
   production-hardening release report, endpoint contracts, test evidence, and
   outstanding limitations.
+- [`docs/day-8-completion-report.md`](docs/day-8-completion-report.md) - Day 8
+  final report: created/modified files, backend/frontend/UI summaries, tests,
+  security, limitations, and run instructions.
+- [`docs/day-8-api.md`](docs/day-8-api.md) - Day 8 endpoint, SSE protocol, and
+  error-code reference.
+- [`docs/day-8-setup.md`](docs/day-8-setup.md) - LLM provider setup, local chat,
+  streaming, testing, and troubleshooting guide.
 
 ## Day 5 complete
 
@@ -1516,3 +1798,28 @@ Verification is 266 passing tests (225 preserved Day 1–6 tests plus 41 Day 7
 tests) and a passing in-process smoke run. Remaining limitations are documented
 in the release report: local JSON storage, no authentication, synchronous
 retraining, and an operational log that is not a tamper-proof audit trail.
+
+## Day 8 complete
+
+Day 8 preserves every Day 1–7 route, test, and storage contract while adding a
+secure AI layer and a new frontend. The backend owns the provider key, validates
+bounded conversation history, retries only transient failures, emits safe
+structured errors, streams typed SSE events, and closes upstream resources on
+client disconnect. `/system/status` and `/chat/config` expose operational state
+without credentials.
+
+The `frontend/` React + TypeScript workspace replaces the old ad-hoc browser
+surface with a coherent SaaS console: navy sidebar, restrained indigo palette,
+Inter typography, lucide icons, shared cards/badges/toggles/dialogs/toasts, and
+responsive Overview, Assistant, History, Models, System, and Settings pages.
+Chat supports markdown, incremental streaming, stop, retry, clear, auto-scroll,
+local history, and error notifications. The production build is served by
+FastAPI at `/app/` with deep-link fallback.
+
+Verification is **305 backend tests** (266 preserved + 39 Day 8, all external
+LLM calls mocked) plus **9 frontend tests**, a passing TypeScript production
+build, and live FastAPI smoke checks of `/app/`, `/app/chat`, `/chat/config`,
+and `/system/status`. No real API key is available in this workspace, so live
+provider behavior remains documented rather than claimed; set
+`VJ_LLM_API_KEY` to exercise the real provider. Full evidence and limitations
+are in [`docs/day-8-completion-report.md`](docs/day-8-completion-report.md).

@@ -1,0 +1,11 @@
+node_modules/
+dist/
+coverage/
+
+# Local frontend overrides
+.env
+.env.*
+!.env.example
+
+*.local
+.DS_Store

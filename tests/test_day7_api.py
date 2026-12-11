@@ -83,7 +83,7 @@ def test_model_info_reports_the_real_active_model(client: TestClient) -> None:
     assert body["review_threshold"] == config.REVIEW_THRESHOLD
     assert body["confidence_threshold"] == config.REVIEW_THRESHOLD
     assert body["queue_threshold"] == config.REVIEW_QUEUE_THRESHOLD
-    assert body["application_version"] == "0.7.0"
+    assert body["application_version"] == "0.8.0"
     assert body["total_registered_versions"] >= 1
     assert datetime.fromisoformat(body["updated_at"]).tzinfo is not None
 

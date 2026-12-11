@@ -36,6 +36,6 @@
   ],
   "total_registered_versions": 2,
   "model_metadata_path": "artifacts/model_metadata.json",
-  "application_version": "0.7.0",
-  "updated_at": "2026-12-10T08:37:54.599148+00:00"
+  "application_version": "0.8.0",
+  "updated_at": "2026-12-11T10:03:00.682263+00:00"
 }

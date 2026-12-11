@@ -17,8 +17,8 @@ from typing import Any
 
 import config
 import model_registry
+from app.version import APP_VERSION as APPLICATION_VERSION
 
-APPLICATION_VERSION = "0.7.0"
 MODEL_ARCHITECTURE = "TF-IDF + Logistic Regression"
 
 

@@ -13,8 +13,12 @@ from typing import Any
 
 import pandas as pd
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.responses import Response
 
 import config
 import model_registry
@@ -25,8 +29,13 @@ from analysis.validation_analysis import (
     analyze_validation,
 )
 from app.logging_config import configure_logging, log_event
+from app.routes.chat import llm_error_response
+from app.routes.chat import router as chat_router
 from app.routes.day7 import router as day7_router
+from app.routes.system import router as system_router
 from app.schemas.day7 import TopFeature
+from app.services.llm_service import LLMError
+from app.version import APP_VERSION
 from app.services.model_metadata import (
     ModelMetadataError,
     sync_active_model_metadata,
@@ -48,7 +57,6 @@ from models.pipeline_predict import (
 )
 from models.predict import ModelArtifactsNotFound, predict_ticket_category
 
-APP_VERSION = "0.7.0"
 DATA_PATH = config.TICKETS_DATA_PATH
 PREVIEW_DATA_PATH = config.TRAINING_DATA_PATH
 
@@ -677,18 +685,31 @@ app = FastAPI(
         "Support ticket access, ML-ready ticket preview, category prediction, "
         "explainable inference, reviewer feedback, validation analysis, a "
         "human review queue, model versioning, controlled retraining, batch "
-        "prediction, and model information APIs for the VJ Assist AI project. "
-        "Day 3 uses Naive Bayes; Day 4 adds a Logistic Regression pipeline; "
-        "Day 5 adds local explanations and an error-analysis dashboard; Day 6 "
-        "adds reviewer decisions and safe model activation; Day 7 adds "
-        "production configuration, structured logging, batch inference, "
-        "model-info, and a retraining alias."
+        "prediction, model information, secure LLM chat, and SSE streaming "
+        "APIs for the VJ Assist AI project. Day 3 uses Naive Bayes; Day 4 "
+        "adds a Logistic Regression pipeline; Day 5 adds local explanations "
+        "and an error-analysis dashboard; Day 6 adds reviewer decisions and "
+        "safe model activation; Day 7 adds production configuration, "
+        "structured logging, batch inference, model-info, and a retraining "
+        "alias; Day 8 adds a server-side LLM gateway and streaming chat."
     ),
     version=APP_VERSION,
     lifespan=lifespan,
 )
 
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=list(config.CORS_ORIGINS),
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", "X-Request-ID"],
+    expose_headers=["X-Request-ID", "Retry-After"],
+    allow_credentials=False,
+    max_age=600,
+)
+
 app.include_router(day7_router)
+app.include_router(chat_router)
+app.include_router(system_router)
 
 
 def _safe_request_id(value: str | None) -> str:
@@ -746,6 +767,27 @@ async def request_logging_middleware(request: Request, call_next):
             )
             response.headers["X-Request-ID"] = request_id
             response.headers["X-Content-Type-Options"] = "nosniff"
+
+
+@app.exception_handler(LLMError)
+async def llm_exception_handler(
+    request: Request, exc: LLMError
+) -> JSONResponse:
+    """Handle configuration failures raised while resolving dependencies."""
+    request_id = getattr(request.state, "request_id", None)
+    log_event(
+        "llm_request_failed",
+        level=logging.WARNING,
+        endpoint=request.url.path,
+        method=request.method,
+        request_id=request_id if isinstance(request_id, str) else None,
+        error_code=exc.code,
+        provider_status=exc.provider_status,
+    )
+    return llm_error_response(
+        exc,
+        request_id if isinstance(request_id, str) else None,
+    )
 
 
 @app.exception_handler(Exception)
@@ -1394,3 +1436,55 @@ def activate_model_version(version_id: str) -> ModelActivationResponse:
         active_version_id=version_id,
         version=ModelVersionResponse(**record),
     )
+
+
+# ---------------------------------------------------------------------------
+# Optional production frontend hosting
+# ---------------------------------------------------------------------------
+
+FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
+
+
+class _SPAStaticFiles(StaticFiles):
+    """Serve built assets and fall back to index.html for client routes."""
+
+    @staticmethod
+    def _is_client_route(path: str, scope: dict) -> bool:
+        return (
+            scope.get("method") in {"GET", "HEAD"}
+            and not Path(path).suffix
+        )
+
+    async def get_response(self, path: str, scope: dict) -> Response:
+        try:
+            response = await super().get_response(path, scope)
+        except StarletteHTTPException as exc:
+            if (
+                exc.status_code == 404
+                and self._is_client_route(path, scope)
+            ):
+                return await super().get_response("index.html", scope)
+            raise
+        if response.status_code == 404 and self._is_client_route(path, scope):
+            return await super().get_response("index.html", scope)
+        return response
+
+
+if FRONTEND_DIST.is_dir():
+    app.mount(
+        "/app",
+        _SPAStaticFiles(directory=str(FRONTEND_DIST), html=True),
+        name="frontend",
+    )
+
+    @app.get("/", include_in_schema=False)
+    def frontend_root() -> RedirectResponse:
+        """Redirect the API root to the built dashboard."""
+        return RedirectResponse(url="/app/", status_code=307)
+
+else:
+
+    @app.get("/", include_in_schema=False)
+    def api_root() -> RedirectResponse:
+        """Redirect the API root to interactive documentation."""
+        return RedirectResponse(url="/docs", status_code=307)
